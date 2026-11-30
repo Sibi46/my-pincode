@@ -17,6 +17,10 @@
 .olx-ad-dots{display:flex;justify-content:center;gap:6px;padding:7px 0 3px}
 .olx-ad-dot{width:7px;height:7px;border-radius:50%;background:#ccc;cursor:pointer;transition:.3s}
 .olx-ad-dot.active{background:#0a66c2;width:22px;border-radius:4px}
+.olx-ad-arrow{position:absolute;top:50%;transform:translateY(-50%);z-index:2;width:44px;height:44px;border:1px solid #ffffff88;border-radius:50%;background:#111827cc;color:#fff;font-size:30px;cursor:pointer;display:grid;place-items:center}
+.olx-ad-arrow:focus-visible,.olx-ad-dot:focus-visible{outline:3px solid #6d28d9;outline-offset:3px}
+.olx-ad-prev{left:8px}.olx-ad-next{right:8px}
+.olx-ad-dot{border:0;padding:0;min-height:14px;min-width:14px}
 @media(max-width:600px){.olx-ad-slide,.olx-ad-slide img,.olx-ad-track{height:140px}}
 
 /* ── Section header ── */
@@ -122,11 +126,15 @@
       </div>
     </a>
     {% endfor %}
+    {% if advertiser_banners|length > 1 %}
+    <button class="olx-ad-arrow olx-ad-prev" type="button" aria-label="Previous offer slide">&#8249;</button>
+    <button class="olx-ad-arrow olx-ad-next" type="button" aria-label="Next offer slide">&#8250;</button>
+    {% endif %}
   </div>
-  {% if advertiser_banners.count > 1 %}
+  {% if advertiser_banners|length > 1 %}
   <div class="olx-ad-dots" id="olxAdDots">
     {% for adv in advertiser_banners %}
-    <span class="olx-ad-dot {% if forloop.first %}active{% endif %}" onclick="olxAdGo({{ forloop.counter0 }})"></span>
+    <button type="button" class="olx-ad-dot {% if forloop.first %}active{% endif %}" aria-label="Show offer slide {{ forloop.counter }}" aria-pressed="{% if forloop.first %}true{% else %}false{% endif %}" onclick="olxAdGo({{ forloop.counter0 }})"></button>
     {% endfor %}
   </div>
   {% endif %}
@@ -140,11 +148,14 @@
   function go(n){
     slides[cur].classList.remove('active');
     dots[cur] && dots[cur].classList.remove('active');
-    cur = n % slides.length;
+    cur = (n + slides.length) % slides.length;
     slides[cur].classList.add('active');
     dots[cur] && dots[cur].classList.add('active');
+    dots.forEach(function(dot, index){dot.setAttribute('aria-pressed', index === cur ? 'true' : 'false');});
   }
   window.olxAdGo = go;
+  document.querySelector('.olx-ad-prev').addEventListener('click', function(){go(cur - 1);});
+  document.querySelector('.olx-ad-next').addEventListener('click', function(){go(cur + 1);});
   setInterval(function(){ go(cur + 1); }, 4000);
 })();
 </script>
