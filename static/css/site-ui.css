@@ -21,6 +21,17 @@ body.msg-page.opc-has-nav{padding-bottom:0!important}.msg-page .msg-shell{height
 .opc-feature-results[hidden]{display:none}.opc-feature-results a{display:flex;gap:10px;align-items:center;padding:12px;border-radius:8px;color:var(--opc-text);text-decoration:none}.opc-feature-results a:is(:hover,:focus-visible){background:#6829dc15}.opc-feature-results small{display:block;color:var(--opc-muted);margin-top:3px}.opc-feature-results p{padding:12px}.opc-search-label{display:block;max-width:920px;margin:0 auto 8px;font-size:12px;font-weight:700}
 a:focus-visible,button:focus-visible{outline:3px solid #8c54f0;outline-offset:3px}
 html[data-theme=dark]{color-scheme:dark;--opc-surface:#202638;--opc-bg:#121724;--opc-text:#f0edf7;--opc-muted:#b6b2c5;--opc-line:#3b4357;--opc-accent:#bd9aff}
+/* Keep text and its containing surface in the same theme. */
+html[data-theme=dark] :is(.pd-wrap,.biz-directory){color:var(--opc-text)}
+html[data-theme=dark] :is(.pd-card,.biz-card,.biz-hero,.biz-empty,.bp-header,.bp-tabs){background:var(--opc-surface);color:var(--opc-text);border-color:var(--opc-line)}
+html[data-theme=dark] :is(.pd-card h2,.pd-option,.pd-card legend,.pd-card label,.bp-name,.bp-stat-num){color:var(--opc-text)!important}
+html[data-theme=dark] :is(.pd-hero h1,.pd-hero p){color:#fff!important}
+html[data-theme=dark] :is(.pd-nav a,.pd-card a,.pd-score,.biz-summary a,.biz-card-footer,.biz-eyebrow,.bp-type,.bp-tab.active){color:var(--opc-accent)}
+html[data-theme=dark] .pd-card a.pd-button{color:#fff}
+html[data-theme=dark] :is(.pd-card .helptext,.biz-hero p,.biz-industry,.biz-location,.biz-empty p,.bp-bio,.bp-meta,.bp-stat-lbl,.bp-tab){color:var(--opc-muted)}
+html[data-theme=dark] :is(.pd-option,.pd-table td,.pd-table th,.biz-card-footer){border-color:var(--opc-line)}
+html[data-theme=dark] .pd-card .errorlist{color:#ffb4c2}
+html[data-theme=dark] .bp-topbar a{color:var(--opc-text)}
 html[data-theme=dark] body{background:var(--opc-bg)!important;color:var(--opc-text)!important}
 html[data-theme=dark] :is(.navbar,.topbar,.dash-topbar,.dash-sidebar,.bp-topbar,.bp-body,.bp-card,.mob-menu,.reg-card,.register-wrapper,.dsec-card,.hp-image-card,.hp-dialog,.msg-sidebar,.chat-list-panel,.pe-sidebar,.ig-card,.sp-topnav,.pj-nav,.nav-profile-drop,.pe-input,.home-search-inner,.adv-hero,.gal-section,.pcontent,.comm-card){background:var(--opc-surface)!important;color:var(--opc-text)!important;border-color:var(--opc-line)!important}
 html[data-theme=dark] :is(h1,h2,h3,h4,.pe-label,.dsec-card-title,.home-brand-copy,.hp-heading,.nav-links>a,.mob-menu a,.conv-name,.bp-topbar-title,.hp-image-card header p,.hp-image-card footer>span){color:var(--opc-text)!important}
