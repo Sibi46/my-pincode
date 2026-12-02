@@ -47,6 +47,9 @@ def geoapify_lookup(pin, area='', state=''):
 
 
 def pincode_lookup(request, pin):
+    from jobportal.pincode_policy import ALLOWED_PINCODE, PINCODE_MESSAGE
+    if pin != ALLOWED_PINCODE:
+        return JsonResponse({'success': False, 'error': PINCODE_MESSAGE, 'allowed_pincode': ALLOWED_PINCODE}, status=400)
     if not re.fullmatch(r'[1-9][0-9]{5}', pin):
         return JsonResponse({'success': False, 'error': 'Invalid PIN code'})
     key = 'postal-areas-v4:' + ('geo:' if getattr(settings, 'GEOAPIFY_API_KEY', '') else 'postal:') + pin

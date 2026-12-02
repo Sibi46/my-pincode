@@ -163,6 +163,7 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'jobs.business_workspaces.ManagedBusinessSessionMiddleware',
+    'jobportal.pincode_policy.PincodePolicyMiddleware',
     'jobs.assigned_admin.AssignedAdminMiddleware',
     'jobs.marketing.MarketingMiddleware',
     'tuition.messaging.LegacyGuardMiddleware',

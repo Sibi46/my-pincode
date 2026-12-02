@@ -50,7 +50,7 @@ def teacher_url(teacher):
 
 def discover(request):
     form = f.SearchForm(request.GET)
-    teachers = m.TeacherProfile.objects.filter(status='approved', owner__is_active=True).prefetch_related('subjects')
+    teachers = m.TeacherProfile.objects.filter(status='approved', owner__is_active=True).filter(Q(pincode='600073') | Q(service_areas__pincode='600073')).prefetch_related('subjects')
     if form.is_valid():
         d = form.cleaned_data
         lessons = m.Lesson.objects.filter(active=True).filter(Q(end_date__isnull=True) | Q(end_date__gte=timezone.localdate())).annotate(used=Count('enrolments', filter=Q(enrolments__status='active'))).filter(used__lt=F('capacity'))

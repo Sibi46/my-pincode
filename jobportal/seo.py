@@ -23,6 +23,7 @@ def public_jobs():
     from jobs.models import Job, User
     today = timezone.localdate()
     return Job.objects.filter(
+        pincode='600073',
         status='active', is_approved=True, job_plan__in=['free', 'paid'],
         posted_by__is_active=True, posted_by__user_type__in=User.EMPLOYER_TYPES,
     ).filter(Q(last_date__isnull=True) | Q(last_date__gte=today)).filter(
@@ -33,6 +34,7 @@ def public_jobs():
 def public_businesses():
     from jobs.models import CompanyProfile, User
     return CompanyProfile.objects.filter(
+        user__pincode='600073',
         user__is_active=True, user__user_type__in=User.EMPLOYER_TYPES,
     ).exclude(company_name='').exclude(company_id='').exclude(industry='').exclude(user__pincode='')
 

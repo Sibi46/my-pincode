@@ -13,6 +13,7 @@ from django.views.decorators.http import require_POST
 from .models import BusinessFollow, CompanyProfile, JobSeekerProfile, User, Industry
 from .profile_validation import ProfileValidationMixin, BLUE_TYPES, WHITE_TYPES
 from .form_fields import FourDigitYearDateField
+from jobportal.pincode_policy import ALLOWED_PINCODE, validate_pincode
 
 PIN = re.compile(r'[1-9][0-9]{5}')
 
@@ -30,6 +31,8 @@ class LocationPreferencesForm(forms.Form):
 
     def clean(self):
         data = super().clean()
+        for value in data.values():
+            validate_pincode(value)
         pins = [value for value in data.values() if value]
         if len(pins) != len(set(pins)):
             raise forms.ValidationError('Choose different pincodes for your main and preferred areas.')
@@ -127,17 +130,8 @@ def dashboard_profile_context(user, company):
 
 
 def selected_area(request):
-    """An explicit filter wins; otherwise use the chosen area or resident pincode."""
-    explicit = request.GET.get('pincode')
-    if explicit is not None:
-        explicit = explicit.strip()
-        if not explicit or PIN.fullmatch(explicit):
-            request.session['active_pincode'] = explicit
-            request.session['offers_pincode'] = explicit
-            request.session['news_pincode'] = explicit
-            return explicit
-    user = request.user
-    return request.session.get('active_pincode', user.pincode if user.is_authenticated else '')
+    """Discovery stays within the launch service area, including 'all areas'."""
+    return ALLOWED_PINCODE
 
 
 def safe_return(request, default='/profile/edit/'):
@@ -149,6 +143,11 @@ def safe_return(request, default='/profile/edit/'):
 @require_POST
 def select_area(request):
     code = request.POST.get('pincode', '').strip()
+    try:
+        validate_pincode(code)
+    except forms.ValidationError as exc:
+        messages.error(request, exc.messages[0])
+        return redirect(safe_return(request, '/'))
     if not PIN.fullmatch(code):
         messages.error(request, 'Enter a valid six-digit pincode.')
         return redirect(safe_return(request, '/'))

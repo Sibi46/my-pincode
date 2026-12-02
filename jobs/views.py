@@ -67,7 +67,7 @@ def home(request):
     # ── Ads ─────────────────────────────────────────────
     # Fetch active ads in one query (replaces 5 × ORDER BY RAND() queries).
     # Pool cap of 90 covers all realistic ad inventory; shuffle in Python.
-    ads_active = Advertisement.objects.filter(status='active', start_date__lte=today, end_date__gte=today)
+    ads_active = Advertisement.objects.filter(status='active', start_date__lte=today, end_date__gte=today, advertiser__user__pincode='600073')
     _ad_pool   = list(ads_active.select_related('package')[:90])
     _random.shuffle(_ad_pool)
 
@@ -96,14 +96,14 @@ def home(request):
     # ── Approved advertiser banners ──────────────────────
     # Fetch up to 60 rows (all approved banners in practice), shuffle in Python.
     _adv_pool = list(
-        Advertiser.objects.filter(status='approved', banner_image__isnull=False).exclude(banner_image='')[:60]
+        Advertiser.objects.filter(status='approved', banner_image__isnull=False, user__pincode='600073').exclude(banner_image='')[:60]
     )
     _random.shuffle(_adv_pool)
     advertiser_banners = _adv_pool[:6]
 
     # ── Live simple ads (AdPost) ─────────────────────────
     _adpost_pool = list(
-        AdPost.objects.filter(status='approved').filter(
+        AdPost.objects.filter(status='approved', pincode='600073').filter(
             Q(expires_at__isnull=True) | Q(expires_at__gte=today)
         )[:60]
     )
@@ -167,7 +167,7 @@ def home(request):
     # ── Jobs by PIN Code — reuse the counts dict, no extra queries ────────────
     pincode_jobs = [
         {'pin': pin, 'count': active_pin_job_counts.get(pin.code, 0)}
-        for pin in PinCode.objects.filter(is_active=True).select_related('district', 'district__state')[:20]
+        for pin in PinCode.objects.filter(is_active=True, code='600073').select_related('district', 'district__state')[:20]
         if active_pin_job_counts.get(pin.code, 0) > 0
     ]
     pincode_jobs.sort(key=lambda x: x['count'], reverse=True)
@@ -2057,14 +2057,14 @@ def smart_marketing_story(request):
 
 def ads_gallery(request):
     """Public page: show all ads same style as home page."""
-    ads = Advertisement.objects.select_related('advertiser', 'package').order_by('-created_at')
+    ads = Advertisement.objects.filter(advertiser__user__pincode='600073').select_related('advertiser', 'package').order_by('-created_at')
     advertiser_banners = Advertiser.objects.filter(
-        status='approved', banner_image__isnull=False
+        status='approved', banner_image__isnull=False, user__pincode='600073'
     ).exclude(banner_image='')
     cat = request.GET.get('cat', '').strip().lower()
     if cat not in dict(LocalOffer.CATEGORY_CHOICES):
         cat = ''
-    offers_qs = LocalOffer.objects.filter(is_active=True).filter(
+    offers_qs = LocalOffer.objects.filter(is_active=True, owner__pincode='600073').filter(
         Q(valid_until__isnull=True) | Q(valid_until__gte=timezone.localdate())
     ).select_related('owner__company')
     if cat:
@@ -2158,7 +2158,7 @@ def offer_post_success(request):
 
 def offer_store(request, pk):
     from .offer_links import attach_offer_links
-    offer = attach_offer_links(get_object_or_404(LocalOffer.objects.filter(
+    offer = attach_offer_links(get_object_or_404(LocalOffer.objects.filter(owner__pincode='600073').filter(
         Q(valid_until__isnull=True) | Q(valid_until__gte=timezone.localdate())
     ), pk=pk, is_active=True))
     if offer.store_profile:

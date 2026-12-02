@@ -5,7 +5,7 @@ from .models import NewsAgent, NewsItem
 
 
 def active_pincodes():
-    return PinCode.objects.filter(is_active=True, district__is_active=True, district__state__is_active=True).order_by('code')
+    return PinCode.objects.filter(code='600073', is_active=True, district__is_active=True, district__state__is_active=True).order_by('code')
 
 
 def is_admin(user):

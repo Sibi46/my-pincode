@@ -442,7 +442,7 @@ def voucher_delete(request, pk):
 
 
 def marketplace(request):
-    pincode  = request.GET.get('pincode', '').strip()
+    pincode  = '600073'
     category = request.GET.get('category', '').strip()
 
     from django.utils import timezone

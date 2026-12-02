@@ -15,7 +15,7 @@ def site_ads(request):
             photo_url = photo.url
     today = timezone.now().date()
     ads = (Advertisement.objects
-           .filter(status='active', start_date__lte=today, end_date__gte=today)
+            .filter(status='active', start_date__lte=today, end_date__gte=today, advertiser__user__pincode='600073')
            .exclude(image='')
            .select_related('advertiser', 'package')[:30])
 
@@ -38,7 +38,7 @@ def site_ads(request):
         'geoapify_enabled': bool(getattr(settings, 'GEOAPIFY_API_KEY', '')),
         'active_area': selected_area(request),
         'saved_areas': list(dict.fromkeys(value for value in (
-            request.user.pincode, request.user.preferred_pincode_1, request.user.preferred_pincode_2) if value)) if request.user.is_authenticated else [],
+            request.user.pincode, request.user.preferred_pincode_1, request.user.preferred_pincode_2) if value == '600073')) if request.user.is_authenticated else [],
         'site_ads': ads,
         'profile_photo_url': photo_url,
         'ads_by_type': by_type,

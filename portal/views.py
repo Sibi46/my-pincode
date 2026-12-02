@@ -1,3 +1,4 @@
+from jobs.account import selected_area
 from jobs.person_names import valid_person_name
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
@@ -42,7 +43,7 @@ def _is_member(community, user):
 def portal_home(request):
     communities = Community.objects.filter(is_active=True, is_verified=True).order_by('-created_at')
     from jobs.account import selected_area
-    pincode = request.GET.get('pincode', '').strip()
+    pincode = selected_area(request)
     if request.GET.get('nearby') == '1' and not pincode:
         pincode = selected_area(request)
     category = request.GET.get('category', '').strip()
@@ -73,7 +74,7 @@ def community_list(request):
     communities = Community.objects.filter(is_active=True, is_verified=True)
     q       = request.GET.get('q', '').strip()
     from jobs.account import selected_area
-    pincode = request.GET.get('pincode', '').strip()
+    pincode = selected_area(request)
     if request.GET.get('nearby') == '1' and not pincode:
         pincode = selected_area(request)
     cat     = request.GET.get('category', '').strip()
@@ -171,7 +172,7 @@ def events_list(request):
     date    = request.GET.get('date', '')
     mode    = request.GET.get('mode', '')
     free    = request.GET.get('free', '')
-    pincode = request.GET.get('pincode', '')
+    pincode = selected_area(request)
     tab     = request.GET.get('tab', 'upcoming')
     today   = now().date()
     if tab == 'upcoming':

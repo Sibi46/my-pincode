@@ -39,7 +39,7 @@ class NewsItemForm(forms.ModelForm):
         if pincode_as_code:
             self.fields['pincode'].to_field_name = 'code'
             self.fields['pincode'].widget = pincode_input()
-            self.fields['pincode'].help_text = 'Enter any valid 6-digit pincode. New pincodes are added when you save.'
+            self.fields['pincode'].help_text = 'Available in pincode 600073 (Selaiyur) only.'
             self.fields['pincode'].error_messages['invalid_choice'] = 'Enter a registered, active pincode.'
             if self.instance.pk:
                 self.initial['pincode'] = self.instance.pincode.code
@@ -76,7 +76,7 @@ class AgentForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['user'].queryset = get_user_model().objects.filter(is_active=True).order_by('pk')
-        self.fields['pincode'].queryset = PinCode.objects.select_related('district').order_by('code')
+        self.fields['pincode'].queryset = active_pincodes().select_related('district')
 
 
 class BirthdayForm(forms.ModelForm):
