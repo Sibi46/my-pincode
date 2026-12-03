@@ -4,7 +4,7 @@ Reference: OURPINCODE_Visual_UI_Design (1).docx, reviewed 2 December 2026.
 
 Worktree: D:/Mypincode/ourpincode-visual-ui
 Branch: design/document-visual-ui, based on main commit 15cede7.
-Status: local changes only. Not pushed or deployed.
+Deployment approved on 3 December 2026. The production release is assembled on commit 5f5e6bc in branch deployment/document-visual-ui, so newer feature changes on main are excluded. Source design work remains in design/document-visual-ui.
 
 ## Visual changes
 
@@ -25,5 +25,6 @@ No Python views, models, APIs, permissions, URL configuration, database schema o
 
 Django system checks, JavaScript syntax and four existing navigation/account/profile/follow regression tests pass. Local browser checks cover homepage, business discovery, jobs, community, school, tuition and Smart Marketing at 320/390/768/1500px, plus signed-in dashboard/profile access, search, original PIN submission, signout visibility and all existing mobile tabs. Preview uses a separate local SQLite database and synthetic demo accounts, outside the source worktree.
 
-Local preview: http://127.0.0.1:8060/
+UI-only release preview: http://127.0.0.1:8061/
+Source design preview: http://127.0.0.1:8060/
 Screenshots: D:/Mypincode/qa-report/document-ui-home-desktop.png, document-ui-home-mobile.png, document-ui-business-desktop.png.
