@@ -6,6 +6,7 @@
     <a href="/businesses/" data-visual-route="shops"><i class="fas fa-store" aria-hidden="true"></i>Shop &amp; Save</a>
     <a href="/portal/" data-visual-route="community"><i class="fas fa-users" aria-hidden="true"></i>{% ui "Community" %}</a>
     <a href="/jobs/" data-visual-route="opportunities"><i class="fas fa-briefcase" aria-hidden="true"></i>Opportunities</a>
+    <a href="{% url 'treasure_hunt:index' %}" data-visual-route="treasure"><i class="fas fa-map-marked-alt" aria-hidden="true"></i>Treasure Hunt</a>
     <a href="/coupons/activate/" data-visual-route="rewards"><i class="fas fa-gift" aria-hidden="true"></i>{% ui "Gift Points" %}</a>
     <a href="{% if request.user.is_authenticated %}/profile/{% else %}/login/{% endif %}" data-visual-route="account"><i class="fas fa-user-circle" aria-hidden="true"></i>My Space</a>
     <a href="/employer/dashboard/" data-visual-route="business"><i class="fas fa-chart-line" aria-hidden="true"></i>Business Studio</a>

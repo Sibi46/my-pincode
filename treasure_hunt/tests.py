@@ -1,0 +1,252 @@
+import io
+import tempfile
+from datetime import timedelta
+
+from PIL import Image
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.conf import settings
+from django.test import Client, TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from jobs.models import User, CompanyProfile
+from .models import Hunt, Stop, Question, Participation, Visit
+
+
+@override_settings(ALLOWED_HOSTS=['testserver'], SECURE_SSL_REDIRECT=False,
+                   PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
+class TreasureHuntTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.player = User.objects.create_user('hunter', password='local-test', pincode='600073')
+        cls.other = User.objects.create_user('other-hunter', pincode='600073')
+        cls.admin = User.objects.create_user('hunt-manager', admin_role='super_admin', pincode='600073')
+        cls.staff = User.objects.create_user('staff-only', is_staff=True, pincode='600073')
+        cls.hunt = Hunt.objects.create(title='Neighbourhood Trail', pincode='600073')
+        cls.stops = []
+        for position in (1, 2):
+            owner = User.objects.create_user(f'shop-{position}', user_type='shop', pincode='600073')
+            shop = CompanyProfile.objects.create(user=owner, company_name=f'Shop {position}')
+            stop = Stop.objects.create(hunt=cls.hunt, shop=shop, position=position, clue=f'PRIVATE CLUE {position}: find the shop.')
+            for number in range(1, 6):
+                Question.objects.create(stop=stop, position=number, text=f'Question {number}?', option_a='First', option_b='Second', option_c='Third', option_d='Fourth', correct_option='B')
+            cls.stops.append(stop)
+        cls.hunt.active = True
+        cls.hunt.save()
+
+    def setUp(self):
+        self.files = tempfile.TemporaryDirectory(prefix=".hunt-test-", dir=settings.BASE_DIR)
+        self.settings_override = override_settings(TREASURE_HUNT_PRIVATE_ROOT=self.files.name)
+        self.settings_override.enable()
+        self.addCleanup(self.settings_override.disable)
+        self.addCleanup(self.files.cleanup)
+        self.client.force_login(self.player)
+
+    def url(self, name, *args):
+        return reverse('treasure_hunt:' + name, args=args)
+
+    def start_hunt(self):
+        response = self.client.post(self.url('start', self.hunt.pk))
+        self.assertEqual(response.status_code, 302)
+        return Participation.objects.get(user=self.player, hunt=self.hunt)
+
+    def scan_shop(self, stop):
+        return self.client.post(self.url('check_in', stop.qr_token))
+
+    def answers(self, stop, answer='B'):
+        return {f'q_{q.pk}': answer for q in stop.questions.all()}
+
+    def photo(self, metadata=False):
+        output = io.BytesIO()
+        image = Image.new('RGB', (80, 80), 'green')
+        exif = Image.Exif()
+        if metadata:
+            exif[270] = 'Private camera metadata'
+        image.save(output, 'JPEG', exif=exif)
+        return SimpleUploadedFile('shop-selfie.jpg', output.getvalue(), content_type='image/jpeg')
+
+    def complete_stop(self, stop):
+        self.assertEqual(self.scan_shop(stop).status_code, 302)
+        response = self.client.post(self.url('questions', self.hunt.pk), self.answers(stop))
+        self.assertRedirects(response, self.url('selfie', self.hunt.pk), fetch_redirect_response=False)
+        response = self.client.post(self.url('selfie', self.hunt.pk), {'selfie': self.photo(), 'consent': 'on'})
+        self.assertEqual(response.status_code, 302)
+
+    def test_public_hunt_does_not_reveal_future_clues_or_answers(self):
+        self.client.logout()
+        response = self.client.get(self.url('detail', self.hunt.pk))
+        self.assertContains(response, 'Sign in to start')
+        self.assertNotContains(response, 'PRIVATE CLUE')
+        self.assertNotContains(response, str(self.stops[1].qr_token))
+        self.assertEqual(Participation.objects.count(), 0)
+
+    def test_start_is_authenticated_post_and_idempotent(self):
+        self.assertEqual(self.client.get(self.url('start', self.hunt.pk)).status_code, 405)
+        entry = self.start_hunt()
+        self.start_hunt()
+        self.assertEqual(Participation.objects.count(), 1)
+        self.assertIsNone(entry.completed_at)
+        self.client.logout()
+        self.assertEqual(self.client.post(self.url('start', self.hunt.pk)).status_code, 302)
+
+    def test_current_clue_only_and_direct_questions_require_qr(self):
+        self.start_hunt()
+        response = self.client.get(self.url('progress', self.hunt.pk))
+        self.assertContains(response, 'PRIVATE CLUE 1')
+        self.assertNotContains(response, 'PRIVATE CLUE 2')
+        self.assertNotContains(response, str(self.stops[0].qr_token))
+        self.assertEqual(self.client.get(self.url('questions', self.hunt.pk)).status_code, 404)
+        self.assertEqual(self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0])).status_code, 404)
+        self.assertEqual(self.client.post(self.url('selfie', self.hunt.pk), {'selfie': self.photo(), 'consent': 'on'}).status_code, 404)
+
+    def test_future_qr_is_rejected_and_get_does_not_check_in(self):
+        self.start_hunt()
+        self.assertEqual(self.client.get(self.url('check_in', self.stops[1].qr_token)).status_code, 403)
+        self.assertEqual(self.scan_shop(self.stops[1]).status_code, 403)
+        self.assertEqual(self.client.get(self.url('check_in', self.stops[0].qr_token)).status_code, 200)
+        self.assertEqual(Visit.objects.count(), 0)
+        self.scan_shop(self.stops[0])
+        self.scan_shop(self.stops[0])
+        self.assertEqual(Visit.objects.count(), 1)
+
+    def test_all_five_answers_required_wrong_answers_do_not_unlock_selfie(self):
+        self.start_hunt(); self.scan_shop(self.stops[0])
+        response = self.client.get(self.url('questions', self.hunt.pk))
+        self.assertNotContains(response, 'correct_option')
+        self.assertNotContains(response, 'PRIVATE CLUE 2')
+        partial = self.answers(self.stops[0]); partial.pop(next(iter(partial)))
+        self.assertEqual(self.client.post(self.url('questions', self.hunt.pk), partial).status_code, 200)
+        response = self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0], 'A'))
+        self.assertContains(response, '0 of 5 answers are correct')
+        self.assertIsNone(Visit.objects.get().quiz_passed_at)
+        self.assertEqual(self.client.get(self.url('selfie', self.hunt.pk)).status_code, 404)
+        Visit.objects.update(last_answer_at=timezone.now() - timedelta(seconds=3))
+        self.assertEqual(self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0])).status_code, 302)
+        self.assertIsNotNone(Visit.objects.get().quiz_passed_at)
+
+    def test_rapid_guessing_is_throttled(self):
+        self.start_hunt(); self.scan_shop(self.stops[0])
+        self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0], 'A'))
+        response = self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0], 'B'))
+        self.assertContains(response, 'Please wait a moment')
+        self.assertIsNone(Visit.objects.get().quiz_passed_at)
+
+    def test_selfie_and_consent_required_and_nonimage_rejected(self):
+        self.start_hunt(); self.scan_shop(self.stops[0])
+        self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0]))
+        self.client.post(self.url('selfie', self.hunt.pk), {'consent': 'on'})
+        self.client.post(self.url('selfie', self.hunt.pk), {'selfie': self.photo()})
+        response = self.client.post(self.url('selfie', self.hunt.pk), {'selfie': SimpleUploadedFile('fake.jpg', b'<script>bad()</script>'), 'consent': 'on'})
+        self.assertContains(response, 'Choose a valid JPEG')
+        self.assertIsNone(Visit.objects.get().completed_at)
+
+    def test_selfie_unlocks_next_clue_once_and_is_private_without_metadata(self):
+        entry = self.start_hunt(); self.scan_shop(self.stops[0])
+        self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0]))
+        self.client.post(self.url('selfie', self.hunt.pk), {'selfie': self.photo(metadata=True), 'consent': 'on'})
+        visit = Visit.objects.get()
+        self.assertTrue(visit.completed_at)
+        with visit.selfie.open('rb') as file:
+            self.assertFalse(Image.open(file).getexif())
+        with self.assertRaises(ValueError):
+            _ = visit.selfie.url
+        response = self.client.get(self.url('progress', self.hunt.pk))
+        self.assertContains(response, 'PRIVATE CLUE 2')
+        duplicate = self.client.post(self.url('selfie', self.hunt.pk), {'selfie': self.photo(), 'consent': 'on'})
+        self.assertEqual(duplicate.status_code, 404)
+        self.assertEqual(entry.visits.filter(completed_at__isnull=False).count(), 1)
+        image_url = self.url('selfie_image', visit.pk)
+        response = self.client.get(image_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Cache-Control'], 'private, no-store')
+        response.close()
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(image_url).status_code, 403)
+        self.client.force_login(self.admin)
+        response = self.client.get(image_url); self.assertEqual(response.status_code, 200); response.close()
+        self.client.logout()
+        self.assertEqual(self.client.get(image_url).status_code, 302)
+
+    def test_full_two_shop_hunt_finishes_and_cannot_repeat(self):
+        entry = self.start_hunt()
+        for stop in self.stops:
+            self.complete_stop(stop)
+        entry.refresh_from_db()
+        self.assertIsNotNone(entry.completed_at)
+        self.assertEqual(entry.visits.filter(completed_at__isnull=False).count(), 2)
+        self.assertContains(self.client.get(self.url('progress', self.hunt.pk)), 'Treasure Hunt completed!')
+        self.start_hunt()
+        self.assertEqual(Participation.objects.count(), 1)
+        self.assertEqual(self.scan_shop(self.stops[0]).status_code, 403)
+
+    def test_scan_accepts_only_matching_current_shop_url(self):
+        self.start_hunt()
+        endpoint = self.url('scan', self.hunt.pk)
+        self.assertEqual(self.client.post(endpoint, {'qr_value': 'https://evil.example/anything'}).status_code, 400)
+        self.assertEqual(self.client.post(endpoint, {'qr_value': str(self.stops[1].qr_token)}).status_code, 400)
+        response = self.client.post(endpoint, {'qr_value': 'http://testserver' + self.url('check_in', self.stops[0].qr_token)})
+        self.assertRedirects(response, self.url('check_in', self.stops[0].qr_token), fetch_redirect_response=False)
+
+    def test_pause_blocks_every_mutation_and_keeps_progress(self):
+        self.start_hunt(); self.scan_shop(self.stops[0])
+        Hunt.objects.filter(pk=self.hunt.pk).update(active=False)
+        self.assertEqual(self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0])).status_code, 403)
+        self.assertEqual(self.scan_shop(self.stops[0]).status_code, 403)
+        self.assertContains(self.client.get(self.url('progress', self.hunt.pk)), 'Your progress has been saved')
+
+    def test_manager_and_qr_permissions_are_super_admin_only(self):
+        endpoints = [self.url('manage'), self.url('manage_hunt', self.hunt.pk), self.url('print_qr', self.stops[0].pk), self.url('qr_image', self.stops[0].pk)]
+        for actor in (self.player, self.staff):
+            self.client.force_login(actor)
+            for endpoint in endpoints:
+                self.assertEqual(self.client.get(endpoint).status_code, 403)
+        self.client.force_login(self.admin)
+        for endpoint in endpoints:
+            self.assertEqual(self.client.get(endpoint).status_code, 200)
+        response = self.client.get(self.url('qr_image', self.stops[0].pk))
+        self.assertEqual(response['Content-Type'], 'image/png')
+        self.assertTrue(response.content.startswith(b'\x89PNG'))
+
+    def test_admin_cannot_modify_started_route_or_publish_incomplete_hunt(self):
+        self.start_hunt()
+        self.client.force_login(self.admin)
+        self.client.post(self.url('manage_hunt', self.hunt.pk), {'action': 'pause'})
+        self.assertEqual(self.client.get(self.url('edit_stop', self.hunt.pk, self.stops[0].pk)).status_code, 403)
+        draft = Hunt.objects.create(title='Draft', pincode='600073')
+        self.client.post(self.url('manage_hunt', draft.pk), {'action': 'publish'})
+        draft.refresh_from_db(); self.assertFalse(draft.active)
+        Stop.objects.create(hunt=draft, shop=self.stops[0].shop, position=2, clue='Gap')
+        self.client.post(self.url('manage_hunt', draft.pk), {'action': 'publish'})
+        draft.refresh_from_db(); self.assertFalse(draft.active)
+
+    def test_admin_requires_five_questions_and_active_same_pin_shop(self):
+        self.client.force_login(self.admin)
+        draft = Hunt.objects.create(title='New route', pincode='600073')
+        payload = {'shop': self.stops[0].shop_id, 'position': 1, 'clue': 'Find the first shop', 'questions-TOTAL_FORMS': 4, 'questions-INITIAL_FORMS': 0}
+        for n in range(5):
+            for key, value in {'text': f'Q {n}', 'option_a': 'A one', 'option_b': 'B two', 'option_c': 'C three', 'option_d': 'D four', 'correct_option': 'C'}.items():
+                payload[f'questions-{n}-{key}'] = value
+        response = self.client.post(self.url('add_stop', draft.pk), payload)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(draft.stops.exists())
+        payload['questions-TOTAL_FORMS'] = 5
+        self.assertEqual(self.client.post(self.url('add_stop', draft.pk), payload).status_code, 302)
+        self.assertEqual(draft.stops.get().questions.count(), 5)
+        self.client.post(self.url('manage_hunt', draft.pk), {'action': 'publish'})
+        draft.refresh_from_db(); self.assertTrue(draft.active)
+
+    def test_csrf_is_required_for_state_changes(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.player)
+        self.assertEqual(client.post(self.url('start', self.hunt.pk)).status_code, 403)
+        self.assertEqual(Participation.objects.count(), 0)
+
+    def test_business_deletion_preserves_account_deletion_and_pauses_route(self):
+        self.start_hunt()
+        shop = self.stops[0].shop
+        shop.user.delete()
+        self.hunt.refresh_from_db(); self.assertFalse(self.hunt.active)
+        self.stops[0].refresh_from_db()
+        self.assertIsNone(self.stops[0].shop_id)
+        self.assertEqual(self.stops[0].display_shop_name, 'Shop 1')
+        self.assertContains(self.client.get(self.url('progress', self.hunt.pk)), 'This hunt is paused')

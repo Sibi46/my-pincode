@@ -140,6 +140,7 @@ INSTALLED_APPS = [
     'quiz',
     'newsdesk',
     'tuition',
+    'treasure_hunt.apps.TreasureHuntConfig',
 ]
 
 AUTH_USER_MODEL = 'jobs.User'
@@ -259,6 +260,9 @@ STATICFILES_DIRS = [BASE_DIR / 'static']
 MEDIA_URL  = '/media/'
 MEDIA_ROOT = env_path('MEDIA_ROOT', _storage_base / 'media')
 TUITION_PRIVATE_ROOT = env_path('TUITION_PRIVATE_ROOT', _storage_base / 'tuition-private')
+TREASURE_HUNT_PRIVATE_ROOT = env_path('TREASURE_HUNT_PRIVATE_ROOT', _storage_base / 'treasure-hunt-private')
+if paths_overlap(TREASURE_HUNT_PRIVATE_ROOT, MEDIA_ROOT) or paths_overlap(TREASURE_HUNT_PRIVATE_ROOT, STATIC_ROOT):
+    raise ImproperlyConfigured('Treasure Hunt private uploads must not overlap public MEDIA_ROOT.')
 TUITION_MEETING_HOSTS = ('meet.google.com', 'zoom.us', 'teams.microsoft.com')
 TUITION_FFPROBE = os.getenv('TUITION_FFPROBE', '').strip()
 for _name, _path in (('STATIC_ROOT', STATIC_ROOT), ('MEDIA_ROOT', MEDIA_ROOT)):

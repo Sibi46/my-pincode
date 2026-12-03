@@ -1,0 +1,4 @@
+{% extends 'base.html' %}{% load static %}
+{% block title %}Treasure Hunt | OURPINCODE{% endblock %}
+{% block extra_css %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/treasure-hunt.css' %}?v=1">{% endblock %}
+{% block content %}<main class="th-shell"><nav class="th-breadcrumb" aria-label="Treasure Hunt navigation"><a href="{% url 'treasure_hunt:index' %}">Treasure Hunt</a>{% block th_breadcrumb %}{% endblock %}</nav>{% block th_content %}{% endblock %}</main>{% endblock %}

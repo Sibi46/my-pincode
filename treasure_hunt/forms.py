@@ -1,0 +1,88 @@
+import uuid
+import warnings
+from io import BytesIO
+
+from PIL import Image, ImageOps, UnidentifiedImageError
+from django import forms
+from django.core.files.base import ContentFile
+from django.forms import formset_factory
+
+from jobs.models import CompanyProfile
+from .models import Hunt, Stop, Question
+
+
+class HuntForm(forms.ModelForm):
+    class Meta:
+        model = Hunt
+        fields = ['title', 'pincode', 'description']
+        widgets = {'description': forms.Textarea(attrs={'rows': 3})}
+
+
+class StopForm(forms.ModelForm):
+    class Meta:
+        model = Stop
+        fields = ['shop', 'position', 'clue']
+        widgets = {'clue': forms.Textarea(attrs={'rows': 3})}
+
+    def __init__(self, *args, hunt, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.instance.hunt = hunt
+        self.fields['shop'].required = True
+        self.fields['shop'].queryset = CompanyProfile.objects.filter(user__is_active=True, user__pincode=hunt.pincode).select_related('user').order_by('company_name')
+        self.fields['shop'].help_text = 'Choose an existing active business in this hunt’s pincode.'
+
+
+class QuestionForm(forms.Form):
+    text = forms.CharField(max_length=500, label='Question')
+    option_a = forms.CharField(max_length=200, label='Option A')
+    option_b = forms.CharField(max_length=200, label='Option B')
+    option_c = forms.CharField(max_length=200, label='Option C')
+    option_d = forms.CharField(max_length=200, label='Option D')
+    correct_option = forms.ChoiceField(choices=Question.OPTIONS, label='Correct answer')
+
+    def clean(self):
+        data = super().clean()
+        options = [data.get('option_' + key, '').strip().casefold() for key in 'abcd']
+        if all(options) and len(set(options)) != 4:
+            raise forms.ValidationError('Use four different answer options.')
+        return data
+
+
+QuestionSet = formset_factory(QuestionForm, extra=0, min_num=5, max_num=5, validate_min=True, validate_max=True, absolute_max=5)
+
+
+class AnswersForm(forms.Form):
+    def __init__(self, *args, questions, **kwargs):
+        super().__init__(*args, **kwargs)
+        for question in questions:
+            self.fields[f'q_{question.pk}'] = forms.ChoiceField(
+                label=f'{question.position}. {question.text}',
+                choices=[(letter, getattr(question, 'option_' + letter.lower())) for letter in 'ABCD'],
+                widget=forms.RadioSelect,
+            )
+
+
+class SelfieForm(forms.Form):
+    selfie = forms.FileField(label='Your selfie with the shop', widget=forms.ClearableFileInput(attrs={
+        'accept': 'image/jpeg,image/png,image/webp', 'capture': 'user',
+    }))
+    consent = forms.BooleanField(label='I agree to share this shop selfie privately with the Treasure Hunt Super Admin.')
+
+    def clean_selfie(self):
+        upload = self.cleaned_data['selfie']
+        if upload.size > 8 * 1024 * 1024:
+            raise forms.ValidationError('Choose an image no larger than 8 MB.')
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter('error', Image.DecompressionBombWarning)
+                with Image.open(upload) as image:
+                    if image.format not in {'JPEG', 'PNG', 'WEBP'} or image.width * image.height > 20_000_000:
+                        raise forms.ValidationError('Use a JPEG, PNG or WebP image up to 20 megapixels.')
+                    image.load()
+                    image = ImageOps.exif_transpose(image).convert('RGB')
+                    image.thumbnail((2000, 2000))
+                    content = BytesIO()
+                    image.save(content, 'JPEG', quality=85)
+        except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombWarning, Image.DecompressionBombError):
+            raise forms.ValidationError('Choose a valid JPEG, PNG or WebP photo.')
+        return ContentFile(content.getvalue(), name=uuid.uuid4().hex + '.jpg')

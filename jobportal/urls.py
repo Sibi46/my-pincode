@@ -15,6 +15,7 @@ from django.contrib.sitemaps import views as sitemap_views
 from .seo import SITEMAPS, robots, sitemap_index
 
 urlpatterns = [
+    path('treasure-hunt/', include('treasure_hunt.urls')),
     path('flicks/mine/', flick_moderation.my_flicks, name='my_flicks'),
     path('flicks/media/<path:name>', flick_moderation.flick_media, name='flick_media'),
     path('businesses/add/', business_workspaces.add_business, name='add_another_business'),

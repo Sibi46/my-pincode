@@ -11,7 +11,7 @@
       if (search) { search.classList.add('opc-header-feature-search'); header.insertBefore(search, header.querySelector('.account-header-actions')); }
     }
     const path = location.pathname;
-    const section = path === '/' ? 'home' : /^\/(businesses|business|advertise|vouchers)\//.test(path) ? 'shops' : /^\/(portal|community|network|news|flicks)\//.test(path) ? 'community' : /^\/(jobs|tuition|campus)\//.test(path) ? 'opportunities' : /^\/(coupons|quiz)\//.test(path) ? 'rewards' : /^\/employer\//.test(path) ? 'business' : /^\/(smart-marketing|marketing)\//.test(path) ? 'marketing' : /^\/(profile|jobseeker|login)\//.test(path) ? 'account' : '';
+    const section = path === '/' ? 'home' : /^\/treasure-hunt\//.test(path) ? 'treasure' : /^\/(businesses|business|advertise|vouchers)\//.test(path) ? 'shops' : /^\/(portal|community|network|news|flicks)\//.test(path) ? 'community' : /^\/(jobs|tuition|campus)\//.test(path) ? 'opportunities' : /^\/(coupons|quiz)\//.test(path) ? 'rewards' : /^\/employer\//.test(path) ? 'business' : /^\/(smart-marketing|marketing)\//.test(path) ? 'marketing' : /^\/(profile|jobseeker|login)\//.test(path) ? 'account' : '';
     document.querySelectorAll('[data-visual-route]').forEach(link => { if (link.dataset.visualRoute === section) link.setAttribute('aria-current','page'); });
     if (location.hash === '#account-area-pin') { const picker = document.querySelector('.area-picker details'); if (picker) picker.open = true; }
     // Use the original area picker rather than a second pincode workflow.
