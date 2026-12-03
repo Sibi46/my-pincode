@@ -1,7 +1,9 @@
 {% load interface_language %}
 {% load static %}<link rel="stylesheet" href="{% static 'css/account-shell.css' %}?v=3">
 <header class="account-header" aria-label="Site header">
-  <a class="account-logo" href="/" aria-label="Our Pincode home"><img src="/static/images/ourpincod.jpeg" alt="OUR PINCODE" width="126" height="42"></a>
+  <a class="account-logo" href="/" aria-label="Our Pincode home"><img src="/static/images/ourpincod.jpeg" alt="OUR PINCODE" width="48" height="48"><span class="opc-visual-wordmark" aria-hidden="true"><b>OUR</b><strong>PINCODE</strong><small>.com</small></span></a>
+  <button type="button" class="opc-header-pincode" data-visual-area><i class="fas fa-map-marker-alt" aria-hidden="true"></i> {% if active_area %}Pincode {{ active_area }}{% else %}Choose area{% endif %}</button>
+  {% if request.path != "/" %}<form class="opc-header-search" action="/" method="get" role="search"><label class="opc-visually-hidden" for="opc-module-search">Search existing features</label><input id="opc-module-search" type="search" name="feature" placeholder="Search shops, offers, people and jobs"><button type="submit" aria-label="Search"><i class="fas fa-search" aria-hidden="true"></i></button></form>{% endif %}
   <div class="account-header-actions">
     {% include 'includes/language_switch.html' %}
     {% if request.user.is_authenticated %}
@@ -11,4 +13,5 @@
     <a class="account-profile-icon" href="{% if request.user.is_employer %}/employer/dashboard/#my-profile{% else %}{% url 'profile_edit' %}{% endif %}" aria-label="My profile and features" title="My profile and features">{% if profile_photo_url %}<img src="{{ profile_photo_url }}" alt="My profile" data-profile-avatar>{% else %}<svg viewBox="0 0 24 24" width="29" height="29" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="9" r="3"></circle><path d="M5 19c1-6 13-6 14 0"></path></svg>{% endif %}</a>
   </div>
 </header>
+{% include "includes/visual_sidebar.html" %}
 {% include 'includes/location_permission.html' %}

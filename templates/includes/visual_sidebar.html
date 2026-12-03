@@ -1,0 +1,16 @@
+{% load interface_language %}
+<aside class="opc-visual-sidebar" aria-label="Your local world">
+  <p class="opc-sidebar-caption">{% ui "YOUR LOCAL WORLD" %}</p>
+  <nav aria-label="Neighbourhood navigation">
+    <a href="/" data-visual-route="home"><i class="fas fa-home" aria-hidden="true"></i>{% ui "Home" %}</a>
+    <a href="/businesses/" data-visual-route="shops"><i class="fas fa-store" aria-hidden="true"></i>Shop &amp; Save</a>
+    <a href="/portal/" data-visual-route="community"><i class="fas fa-users" aria-hidden="true"></i>{% ui "Community" %}</a>
+    <a href="/jobs/" data-visual-route="opportunities"><i class="fas fa-briefcase" aria-hidden="true"></i>Opportunities</a>
+    <a href="/coupons/activate/" data-visual-route="rewards"><i class="fas fa-gift" aria-hidden="true"></i>{% ui "Gift Points" %}</a>
+    <a href="{% if request.user.is_authenticated %}/profile/{% else %}/login/{% endif %}" data-visual-route="account"><i class="fas fa-user-circle" aria-hidden="true"></i>My Space</a>
+    <a href="/employer/dashboard/" data-visual-route="business"><i class="fas fa-chart-line" aria-hidden="true"></i>Business Studio</a>
+    <a href="/smart-marketing/" data-visual-route="marketing"><i class="fas fa-bullhorn" aria-hidden="true"></i>Smart Marketing</a>
+  </nav>
+  <nav class="opc-sidebar-secondary" aria-label="More nearby"><p class="opc-sidebar-caption">MORE NEARBY</p><a href="/advertise/">Offers</a><a href="/flicks/">Flicks</a><a href="/health/">Health</a><a href="/messages/">Messages</a></nav>
+  <div class="opc-sidebar-foot"><span>Your area. Your people.</span><a href="/#home-discover">Explore all features</a></div>
+</aside>
