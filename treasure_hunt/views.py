@@ -62,6 +62,31 @@ def index(request):
         'manager': is_manager(request.user), 'pin_form': pin_form})
 
 
+@login_required
+@require_safe
+def action(request, activity):
+    if activity not in {'scan', 'questions', 'selfie'}:
+        return HttpResponseBadRequest('Unknown hunt activity.')
+    entries = Participation.objects.filter(user=request.user, hunt__active=True, completed_at__isnull=True).select_related('hunt').order_by('-started_at', '-pk')
+    if entries.count() == 1:
+        entry = entries.first()
+        stop = current_stop(entry)
+        visit = entry.visits.filter(stop=stop).first() if stop else None
+        if not stop:
+            return redirect('treasure_hunt:progress', pk=entry.hunt_id)
+        if activity != 'scan' and not (visit and visit.scanned_at):
+            messages.info(request, 'Scan your current shop QR first, then answer its five questions to unlock the optional selfie.')
+            return redirect('treasure_hunt:scan', pk=entry.hunt_id)
+        if activity == 'selfie' and not visit.quiz_passed_at:
+            messages.info(request, 'Answer all five shop questions correctly to unlock the optional selfie.')
+            return redirect('treasure_hunt:questions', pk=entry.hunt_id)
+        return redirect('treasure_hunt:' + activity, pk=entry.hunt_id)
+    return render(request, 'treasure_hunt/action.html', {
+        'activity': activity, 'entries': entries,
+        'hunts': Hunt.objects.filter(active=True),
+    })
+
+
 @require_safe
 def detail(request, pk):
     hunt = get_object_or_404(Hunt, pk=pk, active=True)

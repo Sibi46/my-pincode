@@ -372,3 +372,25 @@ class TreasureHuntTests(TestCase):
         self.assertEqual(points_summary(entry)['earned_points'], 20)
         self.assertEqual(PointEvent.objects.count(), 2)
         self.assertEqual(Visit.objects.get().selfie_status, 'pending')
+
+    def test_landing_activity_links_and_join_guidance(self):
+        response = self.client.get(self.url('index'))
+        for activity in ('scan', 'questions', 'selfie'):
+            self.assertContains(self.client.get(self.url('index')), self.url('action', activity))
+            response = self.client.get(self.url('action', activity))
+            self.assertContains(response, 'Join a hunt first')
+            self.assertContains(response, self.url('detail', self.hunt.pk))
+        self.client.logout()
+        response = self.client.get(self.url('action', 'selfie'))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('/login/', response.url)
+
+    def test_activity_shortcuts_follow_current_shop_gates(self):
+        self.start_hunt()
+        self.assertRedirects(self.client.get(self.url('action', 'scan')), self.url('scan', self.hunt.pk))
+        self.assertRedirects(self.client.get(self.url('action', 'selfie')), self.url('scan', self.hunt.pk))
+        self.scan_shop(self.stops[0])
+        self.assertRedirects(self.client.get(self.url('action', 'selfie')), self.url('questions', self.hunt.pk))
+        self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0]))
+        self.assertRedirects(self.client.get(self.url('action', 'selfie')), self.url('selfie', self.hunt.pk))
+        self.assertEqual(PointEvent.objects.count(), 2)
