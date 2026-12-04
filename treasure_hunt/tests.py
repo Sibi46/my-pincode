@@ -394,3 +394,11 @@ class TreasureHuntTests(TestCase):
         self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0]))
         self.assertRedirects(self.client.get(self.url('action', 'selfie')), self.url('selfie', self.hunt.pk))
         self.assertEqual(PointEvent.objects.count(), 2)
+
+    def test_site_home_is_public_hunt_and_explore_stays_available(self):
+        self.client.logout()
+        response = self.client.get(reverse('home'))
+        self.assertContains(response, 'The Great Pin Code')
+        self.assertContains(response, 'href="/explore/"')
+        response = self.client.get(reverse('explore'))
+        self.assertContains(response, 'Your pincode. A world of possibilities.')
