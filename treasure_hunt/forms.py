@@ -11,6 +11,12 @@ from jobs.models import CompanyProfile
 from .models import Hunt, Stop, Question
 
 
+class PinLookupForm(forms.Form):
+    pincode = forms.RegexField(regex=r'^[1-9][0-9]{5}$', max_length=6, min_length=6,
+        label='Your PIN code', error_messages={'invalid': 'Enter a valid six-digit PIN code.'},
+        widget=forms.TextInput(attrs={'inputmode': 'numeric', 'autocomplete': 'postal-code', 'placeholder': 'Enter your 6-digit PIN code'}))
+
+
 class HuntForm(forms.ModelForm):
     class Meta:
         model = Hunt

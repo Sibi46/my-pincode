@@ -10,7 +10,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from jobs.models import User, CompanyProfile
-from .models import Hunt, Stop, Question, Participation, Visit
+from .models import Hunt, Stop, Question, Participation, Visit, PointEvent
+from .services import points_summary
 
 
 @override_settings(ALLOWED_HOSTS=['testserver'], SECURE_SSL_REDIRECT=False,
@@ -250,3 +251,124 @@ class TreasureHuntTests(TestCase):
         self.assertIsNone(self.stops[0].shop_id)
         self.assertEqual(self.stops[0].display_shop_name, 'Shop 1')
         self.assertContains(self.client.get(self.url('progress', self.hunt.pk)), 'This hunt is paused')
+
+    def test_scan_and_quiz_points_are_once_only_and_wrong_answers_earn_nothing(self):
+        entry = self.start_hunt()
+        self.scan_shop(self.stops[0]); self.scan_shop(self.stops[0])
+        self.assertEqual(points_summary(entry)['earned_points'], 10)
+        self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0], 'A'))
+        self.assertEqual(points_summary(entry)['earned_points'], 10)
+        Visit.objects.update(last_answer_at=timezone.now() - timedelta(seconds=3))
+        payload = self.answers(self.stops[0]); payload['points'] = '9999'
+        self.client.post(self.url('questions', self.hunt.pk), payload)
+        self.client.post(self.url('questions', self.hunt.pk), payload)
+        self.assertEqual(points_summary(entry)['earned_points'], 20)
+        self.assertEqual(PointEvent.objects.count(), 2)
+
+    def test_skip_requires_qr_and_five_answers_but_unlocks_next_clue_without_photo(self):
+        entry = self.start_hunt()
+        endpoint = self.url('skip_selfie', self.hunt.pk)
+        self.assertEqual(self.client.get(endpoint).status_code, 405)
+        self.assertEqual(self.client.post(endpoint).status_code, 404)
+        self.scan_shop(self.stops[0])
+        self.assertEqual(self.client.post(endpoint).status_code, 404)
+        self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0]))
+        visit = Visit.objects.get()
+        self.assertEqual(self.client.post(endpoint, {'visit_id': visit.pk}).status_code, 302)
+        visit.refresh_from_db()
+        self.assertEqual(visit.selfie_status, 'skipped')
+        self.assertFalse(visit.selfie)
+        self.assertIsNotNone(visit.completed_at)
+        self.assertEqual(points_summary(entry)['earned_points'], 20)
+        self.assertEqual(points_summary(entry)['pending_points'], 0)
+        self.assertContains(self.client.get(self.url('progress', self.hunt.pk)), 'PRIVATE CLUE 2')
+        self.assertEqual(self.client.post(endpoint, {'visit_id': visit.pk}).status_code, 404)
+
+    def test_selfie_points_stay_pending_until_super_admin_approves_once(self):
+        entry = self.start_hunt(); self.complete_stop(self.stops[0])
+        visit = Visit.objects.get()
+        self.assertEqual(visit.selfie_status, 'pending')
+        self.assertEqual(points_summary(entry)['earned_points'], 20)
+        self.assertEqual(points_summary(entry)['pending_points'], 10)
+        review = self.url('review_selfie', visit.pk)
+        for actor in (self.player, self.other, self.staff):
+            self.client.force_login(actor)
+            self.assertEqual(self.client.post(review, {'decision': 'approve'}).status_code, 403)
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(review).status_code, 405)
+        self.client.post(review, {'decision': 'approve', 'amount': '10000'})
+        self.client.post(review, {'decision': 'approve'})
+        self.client.post(review, {'decision': 'reject'})
+        visit.refresh_from_db(); self.assertEqual(visit.selfie_status, 'approved')
+        self.assertEqual(points_summary(entry)['earned_points'], 30)
+        self.assertEqual(points_summary(entry)['pending_points'], 0)
+        self.assertEqual(PointEvent.objects.filter(kind='selfie').count(), 1)
+
+    def test_rejected_selfie_can_be_replaced_without_repeating_shop_points(self):
+        entry = self.start_hunt(); self.complete_stop(self.stops[0])
+        visit = Visit.objects.get(); completed_at = visit.completed_at
+        self.client.force_login(self.admin)
+        self.client.post(self.url('review_selfie', visit.pk), {'decision': 'reject', 'note': 'Please show the shop sign.'})
+        self.assertEqual(points_summary(entry)['earned_points'], 20)
+        self.assertEqual(points_summary(entry)['pending_points'], 0)
+        self.client.force_login(self.player)
+        endpoint = self.url('resubmit_selfie', self.hunt.pk, visit.pk)
+        self.assertContains(self.client.get(endpoint), 'Please show the shop sign')
+        self.client.post(endpoint, {'visit_id': visit.pk, 'selfie': self.photo(), 'consent': 'on'})
+        visit.refresh_from_db()
+        self.assertEqual(visit.selfie_status, 'pending')
+        self.assertEqual(visit.completed_at, completed_at)
+        self.client.force_login(self.admin)
+        self.client.post(self.url('review_selfie', visit.pk), {'decision': 'approve'})
+        self.assertEqual(points_summary(entry)['earned_points'], 30)
+
+    def test_skipped_photo_can_be_added_later_and_stale_skip_cannot_skip_next_shop(self):
+        entry = self.start_hunt(); self.scan_shop(self.stops[0])
+        self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0]))
+        first = Visit.objects.get()
+        self.client.post(self.url('skip_selfie', self.hunt.pk), {'visit_id': first.pk})
+        self.scan_shop(self.stops[1])
+        self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[1]))
+        self.assertEqual(self.client.post(self.url('skip_selfie', self.hunt.pk), {'visit_id': first.pk}).status_code, 400)
+        second = Visit.objects.get(stop=self.stops[1])
+        self.assertIsNone(second.completed_at)
+        self.client.post(self.url('skip_selfie', self.hunt.pk), {'visit_id': second.pk})
+        entry.refresh_from_db(); self.assertIsNotNone(entry.completed_at)
+        self.assertEqual(points_summary(entry)['earned_points'], 40)
+        self.client.post(self.url('resubmit_selfie', self.hunt.pk, first.pk), {'visit_id': first.pk, 'selfie': self.photo(), 'consent': 'on'})
+        self.assertEqual(points_summary(entry)['pending_points'], 10)
+        self.assertEqual(points_summary(entry)['earned_points'], 40)
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(self.url('resubmit_selfie', self.hunt.pk, first.pk)).status_code, 404)
+
+    def test_scoreboard_uses_confirmed_ledger_and_private_aliases(self):
+        self.player.username = '9876543210'; self.player.save(update_fields=['username'])
+        entry = self.start_hunt(); self.complete_stop(self.stops[0])
+        response = self.client.get(self.url('ranking', self.hunt.pk))
+        self.assertContains(response, f'Explorer {entry.pk}')
+        self.assertNotContains(response, self.player.username)
+        self.assertContains(response, '20')
+        self.assertEqual(response.context['earned_points'], 20)
+        self.assertEqual(response.context['pending_points'], 10)
+        self.assertEqual(response.context['player_rank'], 1)
+        self.client.force_login(self.admin)
+        response = self.client.get(self.url('manage_hunt', self.hunt.pk))
+        row = list(response.context['entries'])[0]
+        self.assertEqual(row.done, 1)
+        self.assertEqual(row.earned, 20)
+        self.assertEqual(row.pending_selfies, 1)
+
+    def test_points_migration_credits_old_activity_without_auto_approving_photos(self):
+        from importlib import import_module
+        from django.apps import apps
+        from django.db import connection
+        entry = self.start_hunt(); self.complete_stop(self.stops[0])
+        PointEvent.objects.all().delete()
+        Visit.objects.update(selfie_status='none')
+        backfill = import_module('treasure_hunt.migrations.0002_visit_review_note_visit_reviewed_at_and_more').credit_existing_activity
+        from types import SimpleNamespace
+        editor = SimpleNamespace(connection=connection)
+        backfill(apps, editor); backfill(apps, editor)
+        self.assertEqual(points_summary(entry)['earned_points'], 20)
+        self.assertEqual(PointEvent.objects.count(), 2)
+        self.assertEqual(Visit.objects.get().selfie_status, 'pending')

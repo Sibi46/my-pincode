@@ -8,15 +8,17 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Q, Sum, Value, IntegerField
+from django.db.models.functions import Coalesce
 from django.http import FileResponse, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
-from .forms import HuntForm, StopForm, QuestionSet, AnswersForm, SelfieForm
+from .forms import HuntForm, StopForm, QuestionSet, AnswersForm, SelfieForm, PinLookupForm
 from .models import Hunt, Stop, Question, Participation, Visit
+from .services import award_points, finish_shop, points_summary, scoreboard
 
 
 def is_manager(user):
@@ -50,11 +52,14 @@ def editable(hunt):
 @require_safe
 def index(request):
     hunts = Hunt.objects.filter(active=True).annotate(shop_count=Count('stops'))
-    area = getattr(request, 'active_area', None) or request.GET.get('pincode', '')
-    if area:
-        hunts = hunts.filter(pincode=area)
-    entries = Participation.objects.filter(user=request.user).select_related('hunt') if request.user.is_authenticated else []
-    return render(request, 'treasure_hunt/index.html', {'hunts': hunts, 'entries': entries, 'manager': is_manager(request.user)})
+    pin_form = PinLookupForm(request.GET if 'pincode' in request.GET else None)
+    if pin_form.is_bound:
+        hunts = hunts.filter(pincode=pin_form.cleaned_data['pincode']) if pin_form.is_valid() else hunts.none()
+    entries = Participation.objects.filter(user=request.user).select_related('hunt').annotate(
+        earned=Coalesce(Sum('visits__point_events__amount'), Value(0), output_field=IntegerField())
+    ) if request.user.is_authenticated else []
+    return render(request, 'treasure_hunt/index.html', {'hunts': hunts, 'entries': entries,
+        'manager': is_manager(request.user), 'pin_form': pin_form})
 
 
 @require_safe
@@ -82,10 +87,11 @@ def progress(request, pk):
     entry = get_object_or_404(Participation.objects.select_related('hunt'), hunt_id=pk, user=request.user)
     stop = current_stop(entry)
     visit = entry.visits.filter(stop=stop).first() if stop else None
-    completed = entry.visits.filter(completed_at__isnull=False).select_related('stop__shop').order_by('stop__position')
+    completed = entry.visits.filter(completed_at__isnull=False).select_related('stop__shop').prefetch_related('point_events').order_by('stop__position')
     return render(request, 'treasure_hunt/progress.html', {
         'entry': entry, 'hunt': entry.hunt, 'stop': stop, 'visit': visit,
         'completed': completed, 'done': completed.count(), 'total': entry.hunt.stops.count(),
+        **points_summary(entry),
     })
 
 
@@ -116,7 +122,7 @@ def scan(request, pk):
             return redirect('treasure_hunt:check_in', token=token)
         except (ValueError, Stop.DoesNotExist):
             error = 'This is not the QR code for your current shop. Follow your current clue and try again.'
-    return render(request, 'treasure_hunt/scan.html', {'hunt': entry.hunt, 'error': error}, status=400 if error else 200)
+    return render(request, 'treasure_hunt/scan.html', {'hunt': entry.hunt, 'entry': entry, 'error': error}, status=400 if error else 200)
 
 
 @login_required
@@ -139,8 +145,9 @@ def check_in(request, token):
             if not visit.scanned_at:
                 visit.scanned_at = timezone.now()
                 visit.save(update_fields=['scanned_at'])
+            award_points(visit, 'qr')
             return redirect('treasure_hunt:questions', pk=hunt.pk)
-    return render(request, 'treasure_hunt/check_in.html', {'stop': stop})
+    return render(request, 'treasure_hunt/check_in.html', {'stop': stop, 'hunt': hunt, 'entry': entry})
 
 
 @login_required
@@ -172,14 +179,15 @@ def questions(request, pk):
                     visit.quiz_passed_at = now
                 visit.save(update_fields=['answer_attempts', 'last_answer_at', 'quiz_passed_at'])
                 if correct == 5:
+                    award_points(visit, 'quiz')
                     return redirect('treasure_hunt:selfie', pk=pk)
                 form.add_error(None, f'{correct} of 5 answers are correct. All five must be correct to continue. Try again.')
-    return render(request, 'treasure_hunt/questions.html', {'hunt': hunt, 'stop': stop, 'form': form})
+    return render(request, 'treasure_hunt/questions.html', {'hunt': hunt, 'entry': entry, 'stop': stop, 'form': form})
 
 
 @login_required
 @require_http_methods(['GET', 'POST'])
-def selfie(request, pk):
+def selfie(request, pk, visit_id=None):
     form = SelfieForm(request.POST or None, request.FILES or None)
     # Validate images before holding database locks.
     valid = request.method == 'POST' and form.is_valid()
@@ -189,26 +197,71 @@ def selfie(request, pk):
             hunt = get_object_or_404(Hunt.objects.select_for_update(), pk=pk)
             allowed_hunt(hunt)
             entry = get_object_or_404(Participation.objects.select_for_update(), hunt=hunt, user=request.user)
-            stop = current_stop(entry)
-            if not stop:
-                return redirect('treasure_hunt:progress', pk=pk)
-            visit = get_object_or_404(Visit, participation=entry, stop=stop, scanned_at__isnull=False, quiz_passed_at__isnull=False)
+            if visit_id:
+                visit = get_object_or_404(Visit.objects.select_related('stop'), pk=visit_id, participation=entry,
+                    completed_at__isnull=False, scanned_at__isnull=False, quiz_passed_at__isnull=False)
+                if visit.selfie_status not in {'skipped', 'rejected'}:
+                    return redirect('treasure_hunt:progress', pk=pk)
+                stop = visit.stop
+            else:
+                stop = current_stop(entry)
+                if not stop:
+                    return redirect('treasure_hunt:progress', pk=pk)
+                visit = get_object_or_404(Visit, participation=entry, stop=stop, scanned_at__isnull=False, quiz_passed_at__isnull=False)
+            if request.method == 'POST' and request.POST.get('visit_id') and request.POST['visit_id'] != str(visit.pk):
+                return HttpResponseBadRequest('This shop step changed. Return to your current hunt.')
             if valid:
+                old_name = visit.selfie.name
                 photo = form.cleaned_data['selfie']
                 visit.selfie.save(photo.name, photo, save=False)
                 stored = (visit.selfie.storage, visit.selfie.name)
-                visit.completed_at = timezone.now()
-                visit.save(update_fields=['selfie', 'completed_at'])
-                if current_stop(entry) is None:
-                    entry.completed_at = visit.completed_at
-                    entry.save(update_fields=['completed_at'])
-                messages.success(request, 'Shop completed! Your next clue is ready.' if not entry.completed_at else 'Treasure Hunt completed! Well done.')
+                visit.selfie_status = 'pending'
+                visit.skipped_at = visit.reviewed_at = visit.reviewed_by = None
+                visit.review_note = ''
+                visit.save(update_fields=['selfie', 'selfie_status', 'skipped_at', 'reviewed_at', 'reviewed_by', 'review_note'])
+                finish_shop(entry, visit)
+                if old_name:
+                    storage = visit.selfie.storage
+                    transaction.on_commit(lambda: storage.delete(old_name))
+                messages.success(request, 'Selfie submitted. +10 points are pending Super Admin approval. Your next clue is ready.' if not entry.completed_at else 'Hunt completed! Your selfie points are pending Super Admin approval.')
                 return redirect('treasure_hunt:progress', pk=pk)
     except Exception:
         if stored:
             stored[0].delete(stored[1])
         raise
-    return render(request, 'treasure_hunt/selfie.html', {'hunt': hunt, 'stop': stop, 'form': form})
+    return render(request, 'treasure_hunt/selfie.html', {'hunt': hunt, 'entry': entry, 'stop': stop, 'visit': visit, 'form': form, 'resubmitting': bool(visit_id)})
+
+
+@login_required
+@require_POST
+def skip_selfie(request, pk):
+    with transaction.atomic():
+        hunt = get_object_or_404(Hunt.objects.select_for_update(), pk=pk)
+        allowed_hunt(hunt)
+        entry = get_object_or_404(Participation.objects.select_for_update(), hunt=hunt, user=request.user)
+        stop = current_stop(entry)
+        if not stop:
+            return redirect('treasure_hunt:progress', pk=pk)
+        visit = get_object_or_404(Visit, participation=entry, stop=stop, scanned_at__isnull=False, quiz_passed_at__isnull=False)
+        if request.POST.get('visit_id') and request.POST['visit_id'] != str(visit.pk):
+            return HttpResponseBadRequest('This shop step changed. Return to your current hunt.')
+        visit.selfie_status = 'skipped'
+        visit.skipped_at = timezone.now()
+        visit.save(update_fields=['selfie_status', 'skipped_at'])
+        finish_shop(entry, visit)
+        messages.success(request, 'Selfie skipped. Your QR and quiz points are saved. You can add a selfie later for approval.')
+    return redirect('treasure_hunt:progress', pk=pk)
+
+
+@require_safe
+def ranking(request, pk):
+    hunt = get_object_or_404(Hunt, pk=pk)
+    entry = Participation.objects.filter(hunt=hunt, user=request.user).first() if request.user.is_authenticated else None
+    if not hunt.active and not entry and not is_manager(request.user):
+        raise PermissionDenied
+    rows = scoreboard(hunt).filter(earned__gt=0)[:100]
+    return render(request, 'treasure_hunt/ranking.html', {'hunt': hunt, 'entry': entry, 'rows': rows,
+        **(points_summary(entry) if entry else {})})
 
 
 @login_required
@@ -271,7 +324,11 @@ def manage_hunt(request, pk):
             else:
                 return HttpResponseBadRequest('Unknown action.')
         return redirect('treasure_hunt:manage_hunt', pk=pk)
-    entries = hunt.participations.select_related('user').annotate(done=Count('visits', filter=Q(visits__completed_at__isnull=False))).order_by('-started_at')[:100]
+    entries = hunt.participations.select_related('user').annotate(
+        done=Count('visits', filter=Q(visits__completed_at__isnull=False), distinct=True),
+        earned=Coalesce(Sum('visits__point_events__amount'), Value(0), output_field=IntegerField()),
+        pending_selfies=Count('visits', filter=Q(visits__selfie_status='pending'), distinct=True),
+    ).order_by('-started_at')[:100]
     return render(request, 'treasure_hunt/manage_hunt.html', {'hunt': hunt, 'form': form, 'editable': editable(hunt), 'stops': hunt.stops.select_related('shop').prefetch_related('questions'), 'entries': entries})
 
 
@@ -326,5 +383,29 @@ def qr_image(request, stop_id):
 @require_safe
 def participant(request, entry_id):
     entry = get_object_or_404(Participation.objects.select_related('user', 'hunt'), pk=entry_id)
-    visits = entry.visits.select_related('stop__shop').order_by('stop__position')
-    return render(request, 'treasure_hunt/participant.html', {'entry': entry, 'visits': visits})
+    visits = entry.visits.select_related('stop__shop').prefetch_related('point_events').order_by('stop__position')
+    return render(request, 'treasure_hunt/participant.html', {'entry': entry, 'hunt': entry.hunt, 'visits': visits, **points_summary(entry)})
+
+
+@manager_only
+@require_POST
+def review_selfie(request, visit_id):
+    target = get_object_or_404(Visit.objects.select_related('participation'), pk=visit_id)
+    action = request.POST.get('decision')
+    if action not in {'approve', 'reject'}:
+        return HttpResponseBadRequest('Choose approve or reject.')
+    with transaction.atomic():
+        Hunt.objects.select_for_update().get(pk=target.participation.hunt_id)
+        entry = Participation.objects.select_for_update().get(pk=target.participation_id)
+        visit = Visit.objects.select_for_update().get(pk=target.pk)
+        if visit.selfie_status == 'pending' and visit.selfie and visit.completed_at and visit.scanned_at and visit.quiz_passed_at:
+            visit.selfie_status = 'approved' if action == 'approve' else 'rejected'
+            visit.reviewed_at, visit.reviewed_by = timezone.now(), request.user
+            visit.review_note = request.POST.get('note', '').strip()[:500]
+            visit.save(update_fields=['selfie_status', 'reviewed_at', 'reviewed_by', 'review_note'])
+            if action == 'approve':
+                award_points(visit, 'selfie')
+            messages.success(request, 'Selfie approved: +10 points awarded.' if action == 'approve' else 'Selfie needs a new photo. No selfie points awarded.')
+        else:
+            messages.info(request, 'This selfie has already been reviewed or is not awaiting review.')
+    return redirect('treasure_hunt:participant', entry_id=entry.pk)

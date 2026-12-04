@@ -3,6 +3,7 @@ import uuid
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
+from django.utils import timezone
 
 from .storage import SelfieStorage
 
@@ -96,6 +97,7 @@ class Participation(models.Model):
 
 
 class Visit(models.Model):
+    SELFIE_STATES = [('none', 'Not added'), ('pending', 'Awaiting approval'), ('approved', 'Approved'), ('rejected', 'Needs a new photo'), ('skipped', 'Skipped')]
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     participation = models.ForeignKey(Participation, on_delete=models.CASCADE, related_name='visits')
     stop = models.ForeignKey(Stop, on_delete=models.PROTECT, related_name='visits')
@@ -104,7 +106,27 @@ class Visit(models.Model):
     last_answer_at = models.DateTimeField(null=True, blank=True)
     answer_attempts = models.PositiveIntegerField(default=0)
     selfie = models.FileField(storage=SelfieStorage(), upload_to='selfies/', blank=True)
+    selfie_status = models.CharField(max_length=10, choices=SELFIE_STATES, default='none')
+    skipped_at = models.DateTimeField(null=True, blank=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='reviewed_treasure_selfies')
+    review_note = models.CharField(max_length=500, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['participation', 'stop'], name='hunt_unique_visit')]
+
+
+class PointEvent(models.Model):
+    KINDS = [('qr', 'Shop QR scan'), ('quiz', 'Five correct answers'), ('selfie', 'Approved shop selfie')]
+    visit = models.ForeignKey(Visit, on_delete=models.CASCADE, related_name='point_events')
+    kind = models.CharField(max_length=10, choices=KINDS)
+    amount = models.PositiveSmallIntegerField(default=10, editable=False)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+
+    class Meta:
+        ordering = ['created_at', 'pk']
+        constraints = [
+            models.UniqueConstraint(fields=['visit', 'kind'], name='hunt_unique_point_event'),
+            models.CheckConstraint(condition=models.Q(amount=10), name='hunt_point_award_ten'),
+        ]
