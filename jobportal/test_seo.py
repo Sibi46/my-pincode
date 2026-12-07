@@ -14,11 +14,11 @@ from newsdesk.models import NewsItem
 class SEOTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.owner = User.objects.create_user(username='seo-business', user_type='company', pincode='600001', city='Chennai')
+        cls.owner = User.objects.create_user(username='seo-business', user_type='company', pincode='600073', city='Chennai')
         cls.business = CompanyProfile.objects.create(user=cls.owner, company_name='Neighbourhood Shop', industry='Retail')
         cls.job = Job.objects.create(posted_by=cls.owner, title='Shop Assistant', location='Chennai',
             collar_type='blue', category='Retail', description='Help local customers with purchases and keep the store organised. Full training is provided.',
-            is_approved=True, job_plan='free', status='active')
+            is_approved=True, job_plan='free', status='active', pincode='600073', latitude=12.9, longitude=80.1)
 
     def locations(self, response):
         self.assertEqual(response.status_code, 200)
@@ -74,7 +74,7 @@ class SEOTests(TestCase):
 
     def test_home_metadata_and_json_ld(self):
         response = self.client.get('/', HTTP_USER_AGENT='Googlebot')
-        self.assertContains(response, '<title>OURPINCODE | Local Jobs, Businesses &amp; Community</title>', html=True)
+        self.assertContains(response, '<title>Selaiyur 600073 Jobs, Shops &amp; Offers | OURPINCODE</title>', html=True)
         self.assertContains(response, '<link rel="canonical" href="https://ourpincode.com/">', html=True)
         self.assertContains(response, 'content="index,follow"')
         self.assertNotIn('X-Robots-Tag', response)
@@ -93,6 +93,36 @@ class SEOTests(TestCase):
             self.assertContains(response, 'content="index,follow"')
             titles.append(re.search(r'<title>(.*?)</title>', response.content.decode()).group(1))
         self.assertEqual(len(set(titles)), len(titles))
+
+    def test_local_business_schema_and_breadcrumbs_are_safe(self):
+        CompanyProfile.objects.filter(pk=self.business.pk).update(company_name='Shop </script><script>alert(1)</script>')
+        response = self.client.get(f'/business/{self.business.company_id}/')
+        raw = re.search(r'<script type="application/ld\+json">(.*?)</script>', response.content.decode()).group(1)
+        graph = json.loads(raw)['@graph']
+        business = next(node for node in graph if node['@type'] == 'LocalBusiness')
+        self.assertEqual(business['address']['postalCode'], '600073')
+        self.assertNotIn('</script>', raw)
+        crumbs = next(node for node in graph if node['@type'] == 'BreadcrumbList')
+        self.assertEqual([item['position'] for item in crumbs['itemListElement']], [1, 2, 3])
+
+    def test_coming_soon_pages_remain_noindex(self):
+        for name in ['tuition', 'school', 'campus', 'news', 'health']:
+            response = self.client.get(f'/coming-soon/{name}/')
+            self.assertEqual(response.status_code, 200)
+            self.assertIn('noindex', response['X-Robots-Tag'])
+
+    def test_only_live_local_offers_unlock_offer_directory_indexing(self):
+        from jobs.models import LocalOffer
+        offer = LocalOffer.objects.create(owner=self.owner, business_name='Local Shop',
+            title='Local offer', discount_text='10%', is_active=False)
+        self.assertIn('noindex', self.client.get('/advertise/')['X-Robots-Tag'])
+        offer.is_active = True
+        offer.save()
+        self.assertNotIn('X-Robots-Tag', self.client.get('/advertise/'))
+        self.assertIn('https://ourpincode.com/advertise/', self.locations(self.client.get('/sitemaps/pages.xml')))
+        offer.valid_until = timezone.localdate() - timedelta(days=1)
+        offer.save()
+        self.assertIn('noindex', self.client.get('/advertise/')['X-Robots-Tag'])
 
     def test_filters_and_private_routes_noindex(self):
         for path in ['/jobs/?q=assistant', '/businesses/?page=2', '/login/', '/admin/', '/network/', '/api/check-phone/', '/missing-page/']:
@@ -135,7 +165,7 @@ class SEOTests(TestCase):
     def test_news_only_published_substantive_active_pincode_stories(self):
         state = State.objects.create(name='SEO state', code='SE')
         district = District.objects.create(name='SEO district', state=state)
-        pin = PinCode.objects.create(code='600001', district=district)
+        pin = PinCode.objects.create(code='600073', district=district)
         story = NewsItem.objects.create(author=self.owner, pincode=pin, title='Neighbourhood park opens',
             body='The neighbourhood park has opened with walking paths and a play area. Residents can visit every morning.', status='published')
         expected = f'https://ourpincode.com/news/stories/{story.pk}/'

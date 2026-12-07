@@ -46,6 +46,13 @@ def public_stories():
     ).filter(seo_length__gte=80)
 
 
+def public_offers():
+    from jobs.models import LocalOffer
+    return LocalOffer.objects.filter(is_active=True, owner__is_active=True, owner__pincode='600073').filter(
+        Q(valid_until__isnull=True) | Q(valid_until__gte=timezone.localdate())
+    ).exclude(title='').exclude(business_name='')
+
+
 def summary(text):
     return ' '.join(strip_tags(text).split())[:160]
 
@@ -62,14 +69,18 @@ def metadata(request):
         'image': origin() + '/static/images/ourpincod.jpeg',
     }
     if name == 'home':
-        data.update(title='OURPINCODE | Local Jobs, Businesses & Community',
-                    description='Discover nearby businesses, jobs, local offers and community news. Connect with your neighbourhood by pincode on OURPINCODE.', indexable=True)
+        data.update(title='Selaiyur 600073 Jobs, Shops & Offers | OURPINCODE',
+                    description='Discover local shops, businesses, jobs and offers in Selaiyur, pincode 600073. Connect with your neighbourhood on OURPINCODE.', indexable=True)
     elif name == 'job_list':
-        data.update(title='Jobs Near You by Pincode | OURPINCODE',
-                    description='Find local job opportunities by pincode, job role and location. Explore nearby employers and apply through OURPINCODE.', indexable=public_jobs().exists())
+        data.update(title='Jobs in Selaiyur 600073 | OURPINCODE',
+                    description='Find jobs in Selaiyur, pincode 600073. Explore local employers, job roles and opportunities, and apply on OURPINCODE.', indexable=public_jobs().exists())
     elif name == 'business_list':
-        data.update(title='Local Businesses & Shops Near You | OURPINCODE',
-                    description='Discover businesses and shops in your pincode. Explore local business profiles, offers and opportunities on OURPINCODE.', indexable=public_businesses().exists())
+        data.update(title='Shops & Businesses in Selaiyur 600073 | OURPINCODE',
+                    description='Discover shops and businesses in Selaiyur, pincode 600073. Browse local business profiles, services and offers on OURPINCODE.', indexable=public_businesses().exists())
+    elif name == 'ads_gallery':
+        data.update(title='Local Offers in Selaiyur 600073 | OURPINCODE',
+                    description='Browse current offers and deals from local businesses in Selaiyur, pincode 600073. Discover neighbourhood shops and services on OURPINCODE.',
+                    indexable=public_offers().exists())
     elif name == 'job_detail':
         job = public_jobs().filter(pk=match.kwargs['pk']).first()
         if job:
@@ -80,6 +91,14 @@ def metadata(request):
             place = business.user.city or business.user.pincode
             data.update(title=f'{business.company_name} in {place} | OURPINCODE',
                         description=summary(f'Explore {business.company_name}, {business.industry} in {place}, pincode {business.user.pincode}. View its business profile, local offers and job opportunities.'), indexable=True)
+            data['structured_business'] = {
+                '@type': 'LocalBusiness', '@id': data['canonical'] + '#business',
+                'name': business.company_name, 'url': data['canonical'],
+                'address': {'@type': 'PostalAddress', 'postalCode': business.user.pincode,
+                            'addressLocality': place, 'addressCountry': 'IN'},
+            }
+            if business.user.address:
+                data['structured_business']['address']['streetAddress'] = business.user.address
     elif name == 'newsdesk:detail':
         story = public_stories().filter(pk=match.kwargs['pk']).first()
         if story:
@@ -89,13 +108,31 @@ def metadata(request):
     if any(not (key.startswith('utm_') or key in {'gclid', 'fbclid'}) for key in request.GET):
         data['indexable'] = False
     data['robots'] = 'index,follow' if data['indexable'] else 'noindex,follow'
+    nodes = []
     if name == 'home':
         graph = {'@context': 'https://schema.org', '@graph': [
             {'@type': 'Organization', '@id': origin() + '/#organization', 'name': 'OURPINCODE', 'url': origin() + '/', 'logo': data['image']},
             {'@type': 'WebSite', '@id': origin() + '/#website', 'name': 'OURPINCODE', 'url': origin() + '/', 'publisher': {'@id': origin() + '/#organization'}},
         ]}
-        # Safe inside a script element even if configurable values contain HTML.
-        data['json_ld'] = json.dumps(graph).replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
+        graph['@graph'][0]['areaServed'] = {'@type': 'Place', 'name': 'Selaiyur 600073'}
+        nodes.extend(graph['@graph'])
+    if data['indexable'] and name in {'business_profile', 'job_detail', 'business_list', 'job_list'}:
+        business_page = name in {'business_profile', 'business_list'}
+        section = 'Businesses' if business_page else 'Jobs'
+        section_url = origin() + reverse('business_list' if business_page else 'job_list')
+        crumbs = [{'@type': 'ListItem', 'position': 1, 'name': 'Home', 'item': origin() + '/'},
+                  {'@type': 'ListItem', 'position': 2, 'name': section, 'item': section_url}]
+        if name in {'business_profile', 'job_detail'}:
+            crumbs.append({'@type': 'ListItem', 'position': 3,
+                           'name': business.company_name if business_page else job.title,
+                           'item': data['canonical']})
+        nodes.append({'@type': 'BreadcrumbList', 'itemListElement': crumbs})
+        if 'structured_business' in data:
+            nodes.append(data.pop('structured_business'))
+    data.pop('structured_business', None)
+    if nodes:
+        # User-provided names cannot terminate the JSON script element.
+        data['json_ld'] = json.dumps({'@context': 'https://schema.org', '@graph': nodes}).replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
     request._seo_metadata = data
     return data
 
@@ -149,6 +186,8 @@ class PublicPagesSitemap(CanonicalSitemap):
             pages.append('job_list')
         if public_businesses().exists():
             pages.append('business_list')
+        if public_offers().exists():
+            pages.append('ads_gallery')
         return pages
 
     def location(self, item):
