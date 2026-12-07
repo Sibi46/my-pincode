@@ -12,3 +12,5 @@
 .th-rule-action{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;font-weight:700;color:var(--th-forest);text-decoration:underline;text-underline-offset:4px}.th-rule-action i{font-size:14px}.th-rule-action:hover{color:var(--th-action)}.th-rule-action:focus-visible{outline:3px solid var(--th-action);outline-offset:4px;border-radius:4px}
 
 .th-rule-grid article{position:relative}.th-rule-action::after{content:"";position:absolute;inset:0;border-radius:16px}.th-rule-grid article:has(.th-rule-action:hover){background:var(--th-cream)}
+
+.th-poster-banner{position:relative;margin:0 0 24px;border-radius:24px;overflow:hidden;background:#fff0d6}.th-poster-banner>img{display:block;width:100%;height:auto}.th-poster-description{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}@media(max-width:600px){.th-poster-banner{border-radius:16px;margin-bottom:16px}}
