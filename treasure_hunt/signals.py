@@ -17,7 +17,7 @@ def approved_hunt_flick_points(sender, instance, **kwargs):
             Hunt.objects.select_for_update().get(pk=target.participation.hunt_id)
             Participation.objects.select_for_update().get(pk=target.participation_id)
             visit = Visit.objects.select_for_update().get(pk=target.pk)
-            if visit.scanned_at and visit.quiz_passed_at:
+            if visit.scanned_at and visit.quiz_finished:
                 award_points(visit, 'selfie')
 
 

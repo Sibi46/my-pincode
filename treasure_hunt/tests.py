@@ -117,27 +117,52 @@ class TreasureHuntTests(TestCase):
         self.scan_shop(self.stops[0])
         self.assertEqual(Visit.objects.count(), 1)
 
-    def test_all_five_answers_required_wrong_answers_do_not_unlock_selfie(self):
-        self.start_hunt(); self.scan_shop(self.stops[0])
-        response = self.client.get(self.url('questions', self.hunt.pk))
-        self.assertNotContains(response, 'correct_option')
-        self.assertNotContains(response, 'PRIVATE CLUE 2')
+    def test_wrong_submission_deducts_five_once_and_unlocks_flick(self):
+        entry = self.start_hunt(); self.scan_shop(self.stops[0])
         partial = self.answers(self.stops[0]); partial.pop(next(iter(partial)))
         self.assertEqual(self.client.post(self.url('questions', self.hunt.pk), partial).status_code, 200)
+        self.assertEqual(PointEvent.objects.count(), 1)
         response = self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0], 'A'))
-        self.assertContains(response, '0 of 5 answers are correct')
-        self.assertIsNone(Visit.objects.get().quiz_passed_at)
-        self.assertEqual(self.client.get(self.url('selfie', self.hunt.pk)).status_code, 404)
-        Visit.objects.update(last_answer_at=timezone.now() - timedelta(seconds=3))
-        self.assertEqual(self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0])).status_code, 302)
-        self.assertIsNotNone(Visit.objects.get().quiz_passed_at)
+        visit = Visit.objects.get()
+        endpoint = '/flicks/post/?hunt_visit=' + str(visit.pk)
+        self.assertRedirects(response, endpoint)
+        self.assertIsNotNone(visit.quiz_submitted_at)
+        self.assertIsNone(visit.quiz_passed_at)
+        self.assertEqual(points_summary(entry)['earned_points'], 5)
+        self.assertEqual(PointEvent.objects.get(kind='wrong').amount, -5)
+        for answer in ['A', 'B', 'A']:
+            self.assertRedirects(self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0], answer)), endpoint)
+        self.assertEqual(PointEvent.objects.filter(kind='wrong').count(), 1)
+        self.assertFalse(PointEvent.objects.filter(kind='quiz').exists())
+        self.assertEqual(points_summary(entry)['earned_points'], 5)
 
-    def test_rapid_guessing_is_throttled(self):
+    def test_wrong_submission_can_skip_flick_and_continue(self):
         self.start_hunt(); self.scan_shop(self.stops[0])
         self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0], 'A'))
-        response = self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0], 'B'))
-        self.assertContains(response, 'Please wait a moment')
-        self.assertIsNone(Visit.objects.get().quiz_passed_at)
+        visit = Visit.objects.get()
+        self.assertEqual(self.client.post(self.url('skip_selfie', self.hunt.pk), {'visit_id': str(visit.pk)}).status_code, 302)
+        visit.refresh_from_db()
+        self.assertIsNotNone(visit.completed_at)
+        self.assertContains(self.client.get(self.url('progress', self.hunt.pk)), 'PRIVATE CLUE 2')
+
+    def test_wrong_submission_flick_approval_keeps_deduction_and_awards_bonus_once(self):
+        from jobs.models import Flick
+        from jobs.flick_moderation import review_flick
+        entry = self.start_hunt(); self.scan_shop(self.stops[0])
+        self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0], 'A'))
+        visit = Visit.objects.get()
+        response = self.client.post('/flicks/post/', {'hunt_visit': str(visit.pk), 'title': 'My shop post', 'caption': 'Visited this shop during the hunt.'},
+                                    HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertTrue(response.json()['success'])
+        visit.refresh_from_db()
+        self.assertIsNotNone(visit.completed_at)
+        self.assertEqual(points_summary(entry)['earned_points'], 5)
+        self.assertEqual(points_summary(entry)['pending_points'], 10)
+        review_flick(self.admin, visit.flick_id, 'approved', reviewed=True)
+        review_flick(self.admin, visit.flick_id, 'approved', reviewed=True)
+        self.assertEqual(points_summary(entry)['earned_points'], 15)
+        self.assertEqual(PointEvent.objects.filter(kind='wrong').count(), 1)
+        self.assertFalse(PointEvent.objects.filter(kind='quiz').exists())
 
     def test_selfie_and_consent_required_and_nonimage_rejected(self):
         self.start_hunt(); self.scan_shop(self.stops[0])
@@ -189,20 +214,16 @@ class TreasureHuntTests(TestCase):
         self.assertRedirects(self.scan_shop(self.stops[0]), self.url('progress', self.hunt.pk))
         self.assertEqual(list(PointEvent.objects.values_list('pk', 'amount')), before)
 
-    def test_public_flick_step_requires_all_correct_answers_and_ownership(self):
+    def test_public_flick_requires_submitted_answers_and_ownership(self):
         from jobs.models import Flick
         self.start_hunt(); self.scan_shop(self.stops[0])
         visit = Visit.objects.get()
         endpoint = '/flicks/post/?hunt_visit=' + str(visit.pk)
         self.assertEqual(self.client.get(endpoint).status_code, 403)
-        response = self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0], 'A'))
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, '0 of 5 answers are correct')
         self.assertEqual(self.client.post('/flicks/post/', {'hunt_visit': str(visit.pk), 'title': 'Bypass'},
             HTTP_X_REQUESTED_WITH='XMLHttpRequest').status_code, 403)
         self.assertEqual(Flick.objects.count(), 0)
-        Visit.objects.update(last_answer_at=timezone.now() - timedelta(seconds=3))
-        self.assertRedirects(self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0])), endpoint)
+        self.assertRedirects(self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0], 'A')), endpoint)
         self.assertContains(self.client.get(endpoint), 'name="hunt_visit"')
         self.client.force_login(self.other)
         self.assertEqual(self.client.get(endpoint).status_code, 404)
@@ -364,12 +385,12 @@ class TreasureHuntTests(TestCase):
         self.assertEqual(self.stops[0].display_shop_name, 'Shop 1')
         self.assertContains(self.client.get(self.url('progress', self.hunt.pk)), 'This hunt is paused')
 
-    def test_scan_and_quiz_points_are_once_only_and_wrong_answers_earn_nothing(self):
+    def test_correct_quiz_bonus_is_once_only_and_client_points_ignored(self):
         entry = self.start_hunt()
         self.scan_shop(self.stops[0]); self.scan_shop(self.stops[0])
         self.assertEqual(points_summary(entry)['earned_points'], 10)
-        self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0], 'A'))
-        self.assertEqual(points_summary(entry)['earned_points'], 10)
+        self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0], 'B'))
+        self.assertEqual(points_summary(entry)['earned_points'], 20)
         Visit.objects.update(last_answer_at=timezone.now() - timedelta(seconds=3))
         payload = self.answers(self.stops[0]); payload['points'] = '9999'
         self.client.post(self.url('questions', self.hunt.pk), payload)

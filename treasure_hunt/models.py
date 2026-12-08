@@ -103,6 +103,7 @@ class Visit(models.Model):
     stop = models.ForeignKey(Stop, on_delete=models.PROTECT, related_name='visits')
     scanned_at = models.DateTimeField(null=True, blank=True)
     quiz_passed_at = models.DateTimeField(null=True, blank=True)
+    quiz_submitted_at = models.DateTimeField(null=True, blank=True)
     last_answer_at = models.DateTimeField(null=True, blank=True)
     answer_attempts = models.PositiveIntegerField(default=0)
     selfie = models.FileField(storage=SelfieStorage(), upload_to='selfies/', blank=True)
@@ -117,17 +118,21 @@ class Visit(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=['participation', 'stop'], name='hunt_unique_visit')]
 
+    @property
+    def quiz_finished(self):
+        return bool(self.quiz_submitted_at or self.quiz_passed_at)
+
 
 class PointEvent(models.Model):
-    KINDS = [('qr', 'Shop QR scan'), ('quiz', 'All shop answers correct'), ('selfie', 'Approved shop photo or Flick')]
+    KINDS = [('qr', 'Shop QR scan'), ('quiz', 'All shop answers correct'), ('selfie', 'Approved shop photo or Flick'), ('wrong', 'Wrong quiz answer deduction')]
     visit = models.ForeignKey(Visit, on_delete=models.CASCADE, related_name='point_events')
     kind = models.CharField(max_length=10, choices=KINDS)
-    amount = models.PositiveSmallIntegerField(default=10, editable=False)
+    amount = models.SmallIntegerField(default=10, editable=False)
     created_at = models.DateTimeField(default=timezone.now, editable=False)
 
     class Meta:
         ordering = ['created_at', 'pk']
         constraints = [
             models.UniqueConstraint(fields=['visit', 'kind'], name='hunt_unique_point_event'),
-            models.CheckConstraint(condition=models.Q(amount=10), name='hunt_point_award_ten'),
+            models.CheckConstraint(condition=(models.Q(kind='wrong', amount=-5) | models.Q(kind__in=['qr', 'quiz', 'selfie'], amount=10)), name='hunt_point_amount_policy'),
         ]

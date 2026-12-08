@@ -18,7 +18,7 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 
 from .forms import HuntForm, StopForm, QuestionSet, AnswersForm, SelfieForm, PinLookupForm
 from .models import Hunt, Stop, Question, Participation, Visit
-from .services import award_points, finish_shop, points_summary, scoreboard
+from .services import award_points, deduct_wrong_answer, finish_shop, points_summary, scoreboard
 from .flicks import upload_url
 
 
@@ -93,8 +93,8 @@ def action(request, activity):
         if activity != 'scan' and not (visit and visit.scanned_at):
             messages.info(request, 'Scan your current shop QR first, then answer its questions to unlock the optional selfie.')
             return redirect('treasure_hunt:scan', pk=entry.hunt_id)
-        if activity == 'selfie' and not visit.quiz_passed_at:
-            messages.info(request, 'Answer all shop questions correctly to unlock the optional selfie.')
+        if activity == 'selfie' and not visit.quiz_finished:
+            messages.info(request, 'Submit all shop answers to unlock the optional Flick.')
             return redirect('treasure_hunt:questions', pk=entry.hunt_id)
         if activity == 'selfie':
             return redirect(upload_url(visit))
@@ -134,7 +134,7 @@ def progress(request, pk):
     return render(request, 'treasure_hunt/progress.html', {
         'entry': entry, 'hunt': entry.hunt, 'stop': stop, 'visit': visit,
         'completed': completed, 'done': completed.count(), 'total': entry.hunt.stops.count(),
-        **points_summary(entry), 'flick_upload_url': upload_url(visit) if visit and visit.quiz_passed_at else '',
+        **points_summary(entry), 'flick_upload_url': upload_url(visit) if visit and visit.quiz_finished else '',
     })
 
 
@@ -207,7 +207,7 @@ def questions(request, pk):
         if not stop:
             return redirect('treasure_hunt:progress', pk=pk)
         visit = get_object_or_404(Visit, participation=entry, stop=stop, scanned_at__isnull=False)
-        if visit.quiz_passed_at:
+        if visit.quiz_finished:
             return redirect(upload_url(visit))
         items = list(stop.questions.order_by('position'))
         if not 1 <= len(items) <= 5:
@@ -221,13 +221,17 @@ def questions(request, pk):
                 visit.answer_attempts += 1
                 visit.last_answer_at = now
                 correct = sum(form.cleaned_data[f'q_{q.pk}'] == q.correct_option for q in items)
+                visit.quiz_submitted_at = now
                 if correct == len(items):
                     visit.quiz_passed_at = now
-                visit.save(update_fields=['answer_attempts', 'last_answer_at', 'quiz_passed_at'])
+                visit.save(update_fields=['answer_attempts', 'last_answer_at', 'quiz_passed_at', 'quiz_submitted_at'])
                 if correct == len(items):
                     award_points(visit, 'quiz')
-                    return redirect(upload_url(visit))
-                form.add_error(None, f'{correct} of {len(items)} answers are correct. All answers must be correct to continue. Try again.')
+                    messages.success(request, 'All answers correct: +10 points. Continue to your Flick.')
+                else:
+                    deduct_wrong_answer(visit)
+                    messages.warning(request, f'{correct} of {len(items)} answers correct: 5 points deducted once. Continue to your Flick.')
+                return redirect(upload_url(visit))
     return render(request, 'treasure_hunt/questions.html', {'hunt': hunt, 'entry': entry, 'stop': stop, 'form': form})
 
 
@@ -244,8 +248,8 @@ def selfie(request, pk, visit_id=None):
             allowed_hunt(hunt)
             entry = get_object_or_404(Participation.objects.select_for_update(), hunt=hunt, user=request.user)
             if visit_id:
-                visit = get_object_or_404(Visit.objects.select_related('stop'), pk=visit_id, participation=entry,
-                    completed_at__isnull=False, scanned_at__isnull=False, quiz_passed_at__isnull=False)
+                visit = get_object_or_404(Visit.objects.select_related('stop').filter(Q(quiz_submitted_at__isnull=False) | Q(quiz_passed_at__isnull=False)), pk=visit_id, participation=entry,
+                    completed_at__isnull=False, scanned_at__isnull=False)
                 if visit.selfie_status not in {'skipped', 'rejected'}:
                     return redirect('treasure_hunt:progress', pk=pk)
                 stop = visit.stop
@@ -253,7 +257,7 @@ def selfie(request, pk, visit_id=None):
                 stop = current_stop(entry)
                 if not stop:
                     return redirect('treasure_hunt:progress', pk=pk)
-                visit = get_object_or_404(Visit, participation=entry, stop=stop, scanned_at__isnull=False, quiz_passed_at__isnull=False)
+                visit = get_object_or_404(Visit.objects.filter(Q(quiz_submitted_at__isnull=False) | Q(quiz_passed_at__isnull=False)), participation=entry, stop=stop, scanned_at__isnull=False)
             if request.method == 'POST' and request.POST.get('visit_id') and request.POST['visit_id'] != str(visit.pk):
                 return HttpResponseBadRequest('This shop step changed. Return to your current hunt.')
             if valid:
@@ -288,7 +292,7 @@ def skip_selfie(request, pk):
         stop = current_stop(entry)
         if not stop:
             return redirect('treasure_hunt:progress', pk=pk)
-        visit = get_object_or_404(Visit, participation=entry, stop=stop, scanned_at__isnull=False, quiz_passed_at__isnull=False)
+        visit = get_object_or_404(Visit.objects.filter(Q(quiz_submitted_at__isnull=False) | Q(quiz_passed_at__isnull=False)), participation=entry, stop=stop, scanned_at__isnull=False)
         if request.POST.get('visit_id') and request.POST['visit_id'] != str(visit.pk):
             return HttpResponseBadRequest('This shop step changed. Return to your current hunt.')
         visit.selfie_status = 'skipped'
@@ -450,7 +454,7 @@ def review_selfie(request, visit_id):
         Hunt.objects.select_for_update().get(pk=target.participation.hunt_id)
         entry = Participation.objects.select_for_update().get(pk=target.participation_id)
         visit = Visit.objects.select_for_update().get(pk=target.pk)
-        if visit.selfie_status == 'pending' and visit.selfie and visit.completed_at and visit.scanned_at and visit.quiz_passed_at:
+        if visit.selfie_status == 'pending' and visit.selfie and visit.completed_at and visit.scanned_at and visit.quiz_finished:
             visit.selfie_status = 'approved' if action == 'approve' else 'rejected'
             visit.reviewed_at, visit.reviewed_by = timezone.now(), request.user
             visit.review_note = request.POST.get('note', '').strip()[:500]

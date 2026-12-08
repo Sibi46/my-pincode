@@ -10,7 +10,7 @@ def award_points(visit, kind):
     eligible = {
         'qr': bool(visit.scanned_at),
         'quiz': bool(visit.scanned_at and visit.quiz_passed_at),
-        'selfie': bool(visit.scanned_at and visit.quiz_passed_at and visit.completed_at and (
+        'selfie': bool(visit.scanned_at and visit.quiz_finished and visit.completed_at and (
             (visit.selfie and visit.selfie_status == 'approved' and visit.reviewed_at)
             or (visit.flick_id and visit.flick.moderation_status == 'approved' and visit.flick.reviewed_at))),
     }
@@ -19,8 +19,14 @@ def award_points(visit, kind):
     return PointEvent.objects.get_or_create(visit=visit, kind=kind, defaults={'amount': 10})
 
 
+def deduct_wrong_answer(visit):
+    if not visit.scanned_at or not visit.quiz_submitted_at or visit.quiz_passed_at:
+        raise ValueError('This quiz has not earned a wrong-answer deduction.')
+    return PointEvent.objects.get_or_create(visit=visit, kind='wrong', defaults={'amount': -5})
+
+
 def finish_shop(entry, visit):
-    if not visit.scanned_at or not visit.quiz_passed_at:
+    if not visit.scanned_at or not visit.quiz_finished:
         raise ValueError('Complete the QR and quiz first.')
     if not visit.flick_id and visit.selfie_status not in {'pending', 'approved', 'rejected', 'skipped'}:
         raise ValueError('Choose to upload or skip the optional selfie.')
