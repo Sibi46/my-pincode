@@ -64,6 +64,21 @@ def index(request):
 
 @login_required
 @require_safe
+def my_points(request):
+    entries = list(Participation.objects.filter(user=request.user).select_related('hunt').annotate(
+        earned=Coalesce(Sum('visits__point_events__amount'), Value(0), output_field=IntegerField()),
+        pending_count=Count('visits', filter=Q(visits__selfie_status='pending'), distinct=True),
+    ).order_by('-started_at', '-pk'))
+    for entry in entries:
+        entry.pending_points = entry.pending_count * 10
+    return render(request, 'treasure_hunt/points.html', {
+        'entries': entries, 'total_points': sum(entry.earned for entry in entries),
+        'pending_points': sum(entry.pending_points for entry in entries),
+    })
+
+
+@login_required
+@require_safe
 def action(request, activity):
     if activity not in {'scan', 'questions', 'selfie'}:
         return HttpResponseBadRequest('Unknown hunt activity.')

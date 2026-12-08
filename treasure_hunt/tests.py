@@ -409,3 +409,19 @@ class TreasureHuntTests(TestCase):
         self.assertContains(response, 'href="/treasure-hunt/"')
         response = self.client.get(self.url('index'))
         self.assertContains(response, 'The Great Pin Code')
+
+    def test_points_page_shows_only_current_players_scores_and_fixed_navigation(self):
+        entry = self.start_hunt()
+        self.scan_shop(self.stops[0])
+        other_entry = Participation.objects.create(user=self.other, hunt=self.hunt)
+        for stop in self.stops:
+            visit = Visit.objects.create(participation=other_entry, stop=stop, scanned_at=timezone.now())
+            PointEvent.objects.create(visit=visit, kind='qr', amount=10)
+        response = self.client.get(self.url('points'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['total_points'], 10)
+        self.assertEqual([row.pk for row in response.context['entries']], [entry.pk])
+        self.assertContains(response, 'href="/#all-features"')
+        self.assertContains(response, '<span>Flick</span>')
+        self.client.logout()
+        self.assertEqual(self.client.get(self.url('points')).status_code, 302)

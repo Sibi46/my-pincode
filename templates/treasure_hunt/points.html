@@ -1,0 +1,7 @@
+{% extends 'treasure_hunt/base.html' %}
+{% block title %}My Treasure Hunt Points | OURPINCODE{% endblock %}
+{% block th_content %}
+<header class="th-page-heading"><p class="th-kicker">YOUR TREASURE HUNT SCORE</p><h1>My points</h1><p>Confirmed points and selfies awaiting Super Admin approval.</p></header>
+<div class="th-score-strip"><div><span>Confirmed points</span><strong>{{ total_points }}</strong></div><div><span>Pending approval</span><strong>{{ pending_points }}</strong></div></div>
+<section class="th-section"><h2>Your hunts</h2><div class="th-grid">{% for row in entries %}<article class="th-card"><h3>{{ row.hunt.title }}</h3><p><strong>{{ row.earned }}</strong> confirmed points &middot; {{ row.pending_points }} pending points</p><a class="th-button" href="{% url 'treasure_hunt:progress' row.hunt_id %}">View my progress</a></article>{% empty %}<article class="th-card"><h3>Start earning points</h3><p>Join a hunt, check in at the shops, answer questions and optionally submit a selfie for review.</p><a class="th-button" href="{% url 'treasure_hunt:index' %}">Find a hunt</a></article>{% endfor %}</div></section>
+{% endblock %}

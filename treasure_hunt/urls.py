@@ -4,6 +4,7 @@ from . import views
 app_name = 'treasure_hunt'
 urlpatterns = [
     path('', views.index, name='index'),
+    path('points/', views.my_points, name='points'),
     path('action/<str:activity>/', views.action, name='action'),
     path('manage/', views.manage, name='manage'),
     path('manage/<int:pk>/', views.manage_hunt, name='manage_hunt'),
