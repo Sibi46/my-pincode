@@ -19,6 +19,7 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 from .forms import HuntForm, StopForm, QuestionSet, AnswersForm, SelfieForm, PinLookupForm
 from .models import Hunt, Stop, Question, Participation, Visit
 from .services import award_points, finish_shop, points_summary, scoreboard
+from .flicks import upload_url
 
 
 def is_manager(user):
@@ -67,7 +68,7 @@ def index(request):
 def my_points(request):
     entries = list(Participation.objects.filter(user=request.user).select_related('hunt').annotate(
         earned=Coalesce(Sum('visits__point_events__amount'), Value(0), output_field=IntegerField()),
-        pending_count=Count('visits', filter=Q(visits__selfie_status='pending'), distinct=True),
+        pending_count=Count('visits', filter=Q(visits__selfie_status='pending') | Q(visits__flick__moderation_status='pending'), distinct=True),
     ).order_by('-started_at', '-pk'))
     for entry in entries:
         entry.pending_points = entry.pending_count * 10
@@ -95,6 +96,8 @@ def action(request, activity):
         if activity == 'selfie' and not visit.quiz_passed_at:
             messages.info(request, 'Answer all shop questions correctly to unlock the optional selfie.')
             return redirect('treasure_hunt:questions', pk=entry.hunt_id)
+        if activity == 'selfie':
+            return redirect(upload_url(visit))
         return redirect('treasure_hunt:' + activity, pk=entry.hunt_id)
     return render(request, 'treasure_hunt/action.html', {
         'activity': activity, 'entries': entries,
@@ -131,7 +134,7 @@ def progress(request, pk):
     return render(request, 'treasure_hunt/progress.html', {
         'entry': entry, 'hunt': entry.hunt, 'stop': stop, 'visit': visit,
         'completed': completed, 'done': completed.count(), 'total': entry.hunt.stops.count(),
-        **points_summary(entry),
+        **points_summary(entry), 'flick_upload_url': upload_url(visit) if visit and visit.quiz_passed_at else '',
     })
 
 
@@ -171,8 +174,11 @@ def check_in(request, token):
     stop = get_object_or_404(Stop.objects.select_related('hunt', 'shop'), qr_token=token)
     with transaction.atomic():
         hunt = Hunt.objects.select_for_update().get(pk=stop.hunt_id)
-        allowed_hunt(hunt)
         entry = Participation.objects.select_for_update().filter(hunt=hunt, user=request.user).first()
+        if entry and entry.completed_at:
+            messages.info(request, 'You have already completed this hunt. Your progress and points are saved; scanning again does not restart it.')
+            return redirect('treasure_hunt:progress', pk=hunt.pk)
+        allowed_hunt(hunt)
         next_stop = current_stop(entry) if entry else hunt.stops.order_by('position').first()
         if not next_stop or next_stop.pk != stop.pk:
             raise PermissionDenied('Complete your current shop before scanning another shop.')
@@ -202,7 +208,7 @@ def questions(request, pk):
             return redirect('treasure_hunt:progress', pk=pk)
         visit = get_object_or_404(Visit, participation=entry, stop=stop, scanned_at__isnull=False)
         if visit.quiz_passed_at:
-            return redirect('treasure_hunt:selfie', pk=pk)
+            return redirect(upload_url(visit))
         items = list(stop.questions.order_by('position'))
         if not 1 <= len(items) <= 5:
             return HttpResponseBadRequest('This shop needs one to five configured questions. Contact the organiser.')
@@ -220,7 +226,7 @@ def questions(request, pk):
                 visit.save(update_fields=['answer_attempts', 'last_answer_at', 'quiz_passed_at'])
                 if correct == len(items):
                     award_points(visit, 'quiz')
-                    return redirect('treasure_hunt:selfie', pk=pk)
+                    return redirect(upload_url(visit))
                 form.add_error(None, f'{correct} of {len(items)} answers are correct. All answers must be correct to continue. Try again.')
     return render(request, 'treasure_hunt/questions.html', {'hunt': hunt, 'entry': entry, 'stop': stop, 'form': form})
 
@@ -367,7 +373,7 @@ def manage_hunt(request, pk):
     entries = hunt.participations.select_related('user').annotate(
         done=Count('visits', filter=Q(visits__completed_at__isnull=False), distinct=True),
         earned=Coalesce(Sum('visits__point_events__amount'), Value(0), output_field=IntegerField()),
-        pending_selfies=Count('visits', filter=Q(visits__selfie_status='pending'), distinct=True),
+        pending_selfies=Count('visits', filter=Q(visits__selfie_status='pending') | Q(visits__flick__moderation_status='pending'), distinct=True),
     ).order_by('-started_at')[:100]
     return render(request, 'treasure_hunt/manage_hunt.html', {'hunt': hunt, 'form': form, 'editable': editable(hunt), 'stops': hunt.stops.select_related('shop').prefetch_related('questions'), 'entries': entries})
 
@@ -378,7 +384,8 @@ def manage_stop(request, pk, stop_id=None):
     hunt = get_object_or_404(Hunt, pk=pk)
     if not editable(hunt):
         raise PermissionDenied('Pause the hunt before editing. Routes with participants are locked; create a new hunt to make changes.')
-    stop = get_object_or_404(Stop, pk=stop_id, hunt=hunt) if stop_id else Stop(hunt=hunt, position=hunt.stops.count() + 1)
+    from django.db.models import Max
+    stop = get_object_or_404(Stop, pk=stop_id, hunt=hunt) if stop_id else Stop(hunt=hunt, position=(hunt.stops.aggregate(last=Max('position'))['last'] or 0) + 1)
     initial = list(stop.questions.order_by('position').values('text', 'option_a', 'option_b', 'option_c', 'option_d', 'correct_option')) if stop.pk else []
     form = StopForm(request.POST or None, instance=stop, hunt=hunt)
     questions_form = QuestionSet(request.POST or None, initial=initial, prefix='questions')
@@ -389,6 +396,7 @@ def manage_stop(request, pk, stop_id=None):
                 if not editable(locked):
                     raise PermissionDenied('This hunt is no longer editable.')
                 # Recheck uniqueness under the same lock used by publish/start.
+                form.instance.shop_name = form.instance.shop.company_name
                 form.instance.full_clean()
                 stop = form.save()
                 saved_questions = [data for data in questions_form.cleaned_data if data]
@@ -396,8 +404,10 @@ def manage_stop(request, pk, stop_id=None):
                 for position, data in enumerate(saved_questions, 1):
                     Question.objects.update_or_create(stop=stop, position=position, defaults=data)
             return redirect('treasure_hunt:manage_hunt', pk=pk)
-        except ValidationError:
-            form.add_error(None, 'This shop or route position is already used, or the shop details changed. Refresh and choose another position.')
+        except ValidationError as exc:
+            for field, errors in getattr(exc, 'message_dict', {'__all__': exc.messages}).items():
+                for error in errors:
+                    form.add_error(field if field in form.fields else None, error)
     return render(request, 'treasure_hunt/manage_stop.html', {'hunt': hunt, 'form': form, 'question_forms': questions_form, 'stop': stop})
 
 

@@ -106,6 +106,7 @@ class Visit(models.Model):
     last_answer_at = models.DateTimeField(null=True, blank=True)
     answer_attempts = models.PositiveIntegerField(default=0)
     selfie = models.FileField(storage=SelfieStorage(), upload_to='selfies/', blank=True)
+    flick = models.ForeignKey('jobs.Flick', null=True, blank=True, on_delete=models.SET_NULL, related_name='treasure_visits')
     selfie_status = models.CharField(max_length=10, choices=SELFIE_STATES, default='none')
     skipped_at = models.DateTimeField(null=True, blank=True)
     reviewed_at = models.DateTimeField(null=True, blank=True)
@@ -118,7 +119,7 @@ class Visit(models.Model):
 
 
 class PointEvent(models.Model):
-    KINDS = [('qr', 'Shop QR scan'), ('quiz', 'Five correct answers'), ('selfie', 'Approved shop selfie')]
+    KINDS = [('qr', 'Shop QR scan'), ('quiz', 'All shop answers correct'), ('selfie', 'Approved shop photo or Flick')]
     visit = models.ForeignKey(Visit, on_delete=models.CASCADE, related_name='point_events')
     kind = models.CharField(max_length=10, choices=KINDS)
     amount = models.PositiveSmallIntegerField(default=10, editable=False)

@@ -10,7 +10,9 @@ def award_points(visit, kind):
     eligible = {
         'qr': bool(visit.scanned_at),
         'quiz': bool(visit.scanned_at and visit.quiz_passed_at),
-        'selfie': bool(visit.selfie and visit.scanned_at and visit.quiz_passed_at and visit.completed_at and visit.selfie_status == 'approved' and visit.reviewed_at),
+        'selfie': bool(visit.scanned_at and visit.quiz_passed_at and visit.completed_at and (
+            (visit.selfie and visit.selfie_status == 'approved' and visit.reviewed_at)
+            or (visit.flick_id and visit.flick.moderation_status == 'approved' and visit.flick.reviewed_at))),
     }
     if not eligible.get(kind):
         raise ValueError('This point award has not been earned.')
@@ -20,7 +22,7 @@ def award_points(visit, kind):
 def finish_shop(entry, visit):
     if not visit.scanned_at or not visit.quiz_passed_at:
         raise ValueError('Complete the QR and quiz first.')
-    if visit.selfie_status not in {'pending', 'approved', 'rejected', 'skipped'}:
+    if not visit.flick_id and visit.selfie_status not in {'pending', 'approved', 'rejected', 'skipped'}:
         raise ValueError('Choose to upload or skip the optional selfie.')
     if not visit.completed_at:
         visit.completed_at = timezone.now()
@@ -39,7 +41,8 @@ def scoreboard(hunt):
 
 def points_summary(entry):
     earned = PointEvent.objects.filter(visit__participation=entry).aggregate(total=Sum('amount'))['total'] or 0
-    pending = entry.visits.filter(selfie_status='pending').count() * 10
+    from django.db.models import Q
+    pending = entry.visits.filter(Q(selfie_status='pending') | Q(flick__moderation_status='pending')).count() * 10
     rank = None
     if earned:
         rank = next((n for n, row in enumerate(scoreboard(entry.hunt).values('pk'), 1) if row['pk'] == entry.pk), None)

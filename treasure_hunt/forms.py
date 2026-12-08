@@ -48,6 +48,17 @@ class StopForm(forms.ModelForm):
         self.fields['shop'].queryset = CompanyProfile.objects.filter(user__is_active=True, user__pincode=hunt.pincode).select_related('user').order_by('company_name')
         self.fields['shop'].help_text = 'Choose an existing active business in this hunt’s pincode.'
 
+    def clean(self):
+        data = super().clean()
+        others = Stop.objects.filter(hunt=self.instance.hunt).exclude(pk=self.instance.pk)
+        if data.get('position') and others.filter(position=data['position']).exists():
+            self.add_error('position', 'This position is already occupied. Choose an unused shop position.')
+        if data.get('shop'):
+            existing = others.filter(shop=data['shop']).first()
+            if existing:
+                self.add_error('shop', f'This business is already added at position {existing.position}. Choose a different business.')
+        return data
+
 
 class QuestionForm(forms.Form):
     text = forms.CharField(max_length=500, label='Question')

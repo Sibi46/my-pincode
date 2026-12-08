@@ -76,7 +76,7 @@ class TreasureHuntTests(TestCase):
     def complete_stop(self, stop):
         self.assertEqual(self.scan_shop(stop).status_code, 302)
         response = self.client.post(self.url('questions', self.hunt.pk), self.answers(stop))
-        self.assertRedirects(response, self.url('selfie', self.hunt.pk), fetch_redirect_response=False)
+        self.assertRedirects(response, '/flicks/post/?hunt_visit=' + str(Visit.objects.get(stop=stop, participation__user=self.player).pk), fetch_redirect_response=False)
         response = self.client.post(self.url('selfie', self.hunt.pk), {'selfie': self.photo(), 'consent': 'on'})
         self.assertEqual(response.status_code, 302)
 
@@ -185,7 +185,82 @@ class TreasureHuntTests(TestCase):
         self.assertContains(self.client.get(self.url('progress', self.hunt.pk)), 'Treasure Hunt completed!')
         self.start_hunt()
         self.assertEqual(Participation.objects.count(), 1)
-        self.assertEqual(self.scan_shop(self.stops[0]).status_code, 403)
+        before = list(PointEvent.objects.values_list('pk', 'amount'))
+        self.assertRedirects(self.scan_shop(self.stops[0]), self.url('progress', self.hunt.pk))
+        self.assertEqual(list(PointEvent.objects.values_list('pk', 'amount')), before)
+
+    def test_public_flick_step_requires_all_correct_answers_and_ownership(self):
+        from jobs.models import Flick
+        self.start_hunt(); self.scan_shop(self.stops[0])
+        visit = Visit.objects.get()
+        endpoint = '/flicks/post/?hunt_visit=' + str(visit.pk)
+        self.assertEqual(self.client.get(endpoint).status_code, 403)
+        response = self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0], 'A'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '0 of 5 answers are correct')
+        self.assertEqual(self.client.post('/flicks/post/', {'hunt_visit': str(visit.pk), 'title': 'Bypass'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest').status_code, 403)
+        self.assertEqual(Flick.objects.count(), 0)
+        Visit.objects.update(last_answer_at=timezone.now() - timedelta(seconds=3))
+        self.assertRedirects(self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0])), endpoint)
+        self.assertContains(self.client.get(endpoint), 'name="hunt_visit"')
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(endpoint).status_code, 404)
+
+    def test_public_flick_submission_unlocks_clue_but_bonus_waits_for_approval(self):
+        from jobs.models import Flick
+        from jobs.flick_moderation import review_flick
+        entry = self.start_hunt(); self.scan_shop(self.stops[0])
+        self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0]))
+        visit = Visit.objects.get()
+        with override_settings(FLICKS_PRIVATE_ROOT=self.file_dir / 'flicks', MEDIA_ROOT=self.file_dir / 'public'):
+            response = self.client.post('/flicks/post/', {'hunt_visit': str(visit.pk), 'title': 'My shop visit',
+                'image': self.photo()}, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(response.json()['url'], self.url('progress', self.hunt.pk))
+            visit.refresh_from_db()
+            flick = Flick.objects.get(pk=visit.flick_id)
+            self.assertEqual(flick.moderation_status, 'pending')
+            self.assertIsNotNone(visit.completed_at)
+            self.assertEqual(points_summary(entry)['earned_points'], 20)
+            self.assertEqual(points_summary(entry)['pending_points'], 10)
+            self.assertNotContains(self.client.get('/flicks/'), 'My shop visit')
+            duplicate = self.client.post('/flicks/post/', {'hunt_visit': str(visit.pk)}, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+            self.assertTrue(duplicate.json()['success'])
+            self.assertEqual(Flick.objects.count(), 1)
+            review_flick(self.admin, flick.pk, 'rejected', reason='Shop not visible.', reviewed=True)
+            self.assertEqual(points_summary(entry)['earned_points'], 20)
+            self.assertEqual(points_summary(entry)['pending_points'], 0)
+            visit.refresh_from_db(); self.assertIsNotNone(visit.completed_at)
+            review_flick(self.admin, flick.pk, 'approved', reviewed=True)
+            review_flick(self.admin, flick.pk, 'approved', reviewed=True)
+            self.assertEqual(points_summary(entry)['earned_points'], 30)
+            self.assertEqual(points_summary(entry)['pending_points'], 0)
+            self.assertEqual(PointEvent.objects.filter(visit=visit, kind='selfie').count(), 1)
+            flick.image.delete(save=False)
+
+    def test_optional_late_flick_does_not_replay_completed_quiz(self):
+        self.start_hunt(); self.scan_shop(self.stops[0])
+        self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0]))
+        visit = Visit.objects.get()
+        self.client.post(self.url('skip_selfie', self.hunt.pk), {'visit_id': str(visit.pk)})
+        before = list(PointEvent.objects.values_list('pk', 'amount'))
+        self.assertEqual(self.client.get('/flicks/post/?hunt_visit=' + str(visit.pk)).status_code, 200)
+        self.assertEqual(list(PointEvent.objects.values_list('pk', 'amount')), before)
+
+    def test_admin_errors_identify_duplicate_business_or_position(self):
+        from .forms import StopForm
+        hunt = Hunt.objects.create(title='Editable shops', pincode='600073')
+        Stop.objects.create(hunt=hunt, shop=self.stops[0].shop, position=1, clue='First')
+        duplicate_shop = StopForm({'shop': self.stops[0].shop_id, 'position': 2, 'clue': 'Next'}, hunt=hunt)
+        self.assertFalse(duplicate_shop.is_valid())
+        self.assertIn('shop', duplicate_shop.errors)
+        self.assertNotIn('position', duplicate_shop.errors)
+        duplicate_position = StopForm({'shop': self.stops[1].shop_id, 'position': 1, 'clue': 'Next'}, hunt=hunt)
+        self.assertFalse(duplicate_position.is_valid())
+        self.assertIn('position', duplicate_position.errors)
+        valid = StopForm({'shop': self.stops[1].shop_id, 'position': 2, 'clue': 'Next'}, hunt=hunt)
+        self.assertTrue(valid.is_valid(), valid.errors)
 
     def test_scan_accepts_only_matching_current_shop_url(self):
         self.start_hunt()
@@ -429,7 +504,7 @@ class TreasureHuntTests(TestCase):
         self.scan_shop(self.stops[0])
         self.assertRedirects(self.client.get(self.url('action', 'selfie')), self.url('questions', self.hunt.pk))
         self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0]))
-        self.assertRedirects(self.client.get(self.url('action', 'selfie')), self.url('selfie', self.hunt.pk))
+        self.assertRedirects(self.client.get(self.url('action', 'selfie')), '/flicks/post/?hunt_visit=' + str(Visit.objects.get(stop=self.stops[0], participation__user=self.player).pk))
         self.assertEqual(PointEvent.objects.count(), 2)
 
     def test_treasure_feature_link_preserves_existing_homepage(self):

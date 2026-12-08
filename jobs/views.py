@@ -3740,19 +3740,38 @@ def flicks_feed(request):
 
 @login_required
 def post_flick(request):
+    from django.urls import reverse
     from .flick_moderation import FlickSubmissionForm,notify_submission
+    from treasure_hunt.flicks import upload_visit, link_submission
+    from django.core.exceptions import PermissionDenied
+    ajax=request.headers.get('X-Requested-With')=='XMLHttpRequest'
+    try:
+        hunt_visit=upload_visit(request)
+    except PermissionDenied as exc:
+        if ajax:return JsonResponse({'success':False,'error':str(exc)},status=403)
+        raise
+    if hunt_visit and hunt_visit.completed_at and hunt_visit.flick_id:
+        target=reverse('treasure_hunt:progress',args=[hunt_visit.participation.hunt_id])
+        return JsonResponse({'success':True,'url':target,'status':'pending'}) if ajax else redirect(target)
     form=FlickSubmissionForm(request.POST if request.method=='POST' else None,request.FILES or None)
     if request.method=='POST':
         ajax=request.headers.get('X-Requested-With')=='XMLHttpRequest'
         if form.is_valid():
             with transaction.atomic():
+                if hunt_visit:
+                    hunt_visit=upload_visit(request,lock=True)
+                    if hunt_visit.completed_at and hunt_visit.flick_id:
+                        target=reverse('treasure_hunt:progress',args=[hunt_visit.participation.hunt_id])
+                        return JsonResponse({'success':True,'url':target,'status':'pending'}) if ajax else redirect(target)
                 flick=form.save(commit=False);flick.user=request.user;flick.moderation_status='pending';flick.save()
+                if hunt_visit:link_submission(hunt_visit,flick)
                 notify_submission(flick)
-            if ajax:return JsonResponse({'success':True,'url':'/flicks/mine/','status':'pending'})
+            target=reverse('treasure_hunt:progress',args=[hunt_visit.participation.hunt_id]) if hunt_visit else '/flicks/mine/'
+            if ajax:return JsonResponse({'success':True,'url':target,'status':'pending'})
             messages.success(request,'Flick submitted for admin approval. It is not public yet.')
-            return redirect('my_flicks')
+            return redirect(target)
         if ajax:return JsonResponse({'success':False,'error':' '.join(str(e) for errors in form.errors.values() for e in errors)},status=400)
-    return render(request,'post_flick.html',{'submission_form':form})
+    return render(request,'post_flick.html',{'submission_form':form,'hunt_visit':hunt_visit})
 
 
 @login_required
