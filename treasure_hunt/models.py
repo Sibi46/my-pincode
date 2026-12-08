@@ -26,8 +26,9 @@ class Hunt(models.Model):
         if not stops:
             return ['Add at least one shop before publishing.']
         errors = []
-        if [s.position for s in stops] != list(range(1, len(stops) + 1)):
-            errors.append('Shop order must run from 1 without gaps.')
+        positions = [s.position for s in stops]
+        if any(position < 1 for position in positions) or len(positions) != len(set(positions)):
+            errors.append('Each shop needs a different positive position. Shops are visited in ascending position order.')
         for stop in stops:
             questions = list(stop.questions.all())
             if not 1 <= len(questions) <= 5 or sorted(q.position for q in questions) != list(range(1, len(questions) + 1)):

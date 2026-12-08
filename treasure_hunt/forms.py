@@ -45,6 +45,7 @@ class StopForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.instance.hunt = hunt
         self.fields['shop'].required = True
+        self.fields['position'].help_text = 'Use a unique positive number. Shops run in ascending order; gaps such as 1, 3, 5 are allowed.'
         self.fields['shop'].queryset = CompanyProfile.objects.filter(user__is_active=True, user__pincode=hunt.pincode).select_related('user').order_by('company_name')
         self.fields['shop'].help_text = 'Choose an existing active business in this hunt’s pincode.'
 

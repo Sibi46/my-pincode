@@ -375,6 +375,24 @@ class TreasureHuntTests(TestCase):
         self.assertNotIn('/health/', nav)
         self.assertIn('/flicks/', nav)
 
+    def test_nonconsecutive_positions_publish_and_preserve_qr_progress(self):
+        from .views import current_stop
+        self.hunt.active = False; self.hunt.save()
+        Stop.objects.filter(pk=self.stops[0].pk).update(position=3)
+        Stop.objects.filter(pk=self.stops[1].pk).update(position=8)
+        self.assertEqual(self.hunt.configuration_errors(), [])
+        self.client.force_login(self.admin)
+        self.client.post(self.url('manage_hunt', self.hunt.pk), {'action': 'publish'})
+        self.hunt.refresh_from_db(); self.assertTrue(self.hunt.active)
+        self.client.force_login(self.player)
+        entry = self.start_hunt()
+        self.assertEqual(current_stop(entry).pk, self.stops[0].pk)
+        self.complete_stop(self.stops[0])
+        self.assertEqual(current_stop(entry).pk, self.stops[1].pk)
+        self.complete_stop(self.stops[1])
+        entry.refresh_from_db(); self.assertIsNotNone(entry.completed_at)
+        self.assertEqual(list(self.hunt.stops.values_list('position', flat=True)), [3, 8])
+
     def test_business_deletion_preserves_account_deletion_and_pauses_route(self):
         self.start_hunt()
         shop = self.stops[0].shop
