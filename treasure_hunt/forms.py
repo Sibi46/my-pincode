@@ -55,7 +55,7 @@ class QuestionForm(forms.Form):
     option_b = forms.CharField(max_length=200, label='Option B')
     option_c = forms.CharField(max_length=200, label='Option C')
     option_d = forms.CharField(max_length=200, label='Option D')
-    correct_option = forms.ChoiceField(choices=Question.OPTIONS, label='Correct answer')
+    correct_option = forms.ChoiceField(choices=[('', 'Choose the correct answer')] + list(Question.OPTIONS), label='Correct answer')
 
     def clean(self):
         data = super().clean()
@@ -65,7 +65,7 @@ class QuestionForm(forms.Form):
         return data
 
 
-QuestionSet = formset_factory(QuestionForm, extra=0, min_num=5, max_num=5, validate_min=True, validate_max=True, absolute_max=5)
+QuestionSet = formset_factory(QuestionForm, extra=4, min_num=1, max_num=5, validate_min=True, validate_max=True, absolute_max=5)
 
 
 class AnswersForm(forms.Form):

@@ -90,10 +90,10 @@ def action(request, activity):
         if not stop:
             return redirect('treasure_hunt:progress', pk=entry.hunt_id)
         if activity != 'scan' and not (visit and visit.scanned_at):
-            messages.info(request, 'Scan your current shop QR first, then answer its five questions to unlock the optional selfie.')
+            messages.info(request, 'Scan your current shop QR first, then answer its questions to unlock the optional selfie.')
             return redirect('treasure_hunt:scan', pk=entry.hunt_id)
         if activity == 'selfie' and not visit.quiz_passed_at:
-            messages.info(request, 'Answer all five shop questions correctly to unlock the optional selfie.')
+            messages.info(request, 'Answer all shop questions correctly to unlock the optional selfie.')
             return redirect('treasure_hunt:questions', pk=entry.hunt_id)
         return redirect('treasure_hunt:' + activity, pk=entry.hunt_id)
     return render(request, 'treasure_hunt/action.html', {
@@ -204,8 +204,8 @@ def questions(request, pk):
         if visit.quiz_passed_at:
             return redirect('treasure_hunt:selfie', pk=pk)
         items = list(stop.questions.order_by('position'))
-        if len(items) != 5:
-            return HttpResponseBadRequest('This shop needs five configured questions. Contact the organiser.')
+        if not 1 <= len(items) <= 5:
+            return HttpResponseBadRequest('This shop needs one to five configured questions. Contact the organiser.')
         form = AnswersForm(request.POST or None, questions=items)
         if request.method == 'POST' and form.is_valid():
             now = timezone.now()
@@ -215,13 +215,13 @@ def questions(request, pk):
                 visit.answer_attempts += 1
                 visit.last_answer_at = now
                 correct = sum(form.cleaned_data[f'q_{q.pk}'] == q.correct_option for q in items)
-                if correct == 5:
+                if correct == len(items):
                     visit.quiz_passed_at = now
                 visit.save(update_fields=['answer_attempts', 'last_answer_at', 'quiz_passed_at'])
-                if correct == 5:
+                if correct == len(items):
                     award_points(visit, 'quiz')
                     return redirect('treasure_hunt:selfie', pk=pk)
-                form.add_error(None, f'{correct} of 5 answers are correct. All five must be correct to continue. Try again.')
+                form.add_error(None, f'{correct} of {len(items)} answers are correct. All answers must be correct to continue. Try again.')
     return render(request, 'treasure_hunt/questions.html', {'hunt': hunt, 'entry': entry, 'stop': stop, 'form': form})
 
 
@@ -391,7 +391,9 @@ def manage_stop(request, pk, stop_id=None):
                 # Recheck uniqueness under the same lock used by publish/start.
                 form.instance.full_clean()
                 stop = form.save()
-                for position, data in enumerate(questions_form.cleaned_data, 1):
+                saved_questions = [data for data in questions_form.cleaned_data if data]
+                stop.questions.filter(position__gt=len(saved_questions)).delete()
+                for position, data in enumerate(saved_questions, 1):
                     Question.objects.update_or_create(stop=stop, position=position, defaults=data)
             return redirect('treasure_hunt:manage_hunt', pk=pk)
         except ValidationError:

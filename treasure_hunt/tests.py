@@ -227,10 +227,10 @@ class TreasureHuntTests(TestCase):
         self.client.post(self.url('manage_hunt', draft.pk), {'action': 'publish'})
         draft.refresh_from_db(); self.assertFalse(draft.active)
 
-    def test_admin_requires_five_questions_and_active_same_pin_shop(self):
+    def test_admin_requires_at_least_one_question_and_active_same_pin_shop(self):
         self.client.force_login(self.admin)
         draft = Hunt.objects.create(title='New route', pincode='600073')
-        payload = {'shop': self.stops[0].shop_id, 'position': 1, 'clue': 'Find the first shop', 'questions-TOTAL_FORMS': 4, 'questions-INITIAL_FORMS': 0}
+        payload = {'shop': self.stops[0].shop_id, 'position': 1, 'clue': 'Find the first shop', 'questions-TOTAL_FORMS': 0, 'questions-INITIAL_FORMS': 0}
         for n in range(5):
             for key, value in {'text': f'Q {n}', 'option_a': 'A one', 'option_b': 'B two', 'option_c': 'C three', 'option_d': 'D four', 'correct_option': 'C'}.items():
                 payload[f'questions-{n}-{key}'] = value
@@ -248,6 +248,36 @@ class TreasureHuntTests(TestCase):
         client.force_login(self.player)
         self.assertEqual(client.post(self.url('start', self.hunt.pk)).status_code, 403)
         self.assertEqual(Participation.objects.count(), 0)
+
+    def test_single_question_shop_can_publish_and_complete_quiz(self):
+        self.client.force_login(self.admin)
+        hunt = Hunt.objects.create(title='One question hunt', pincode='600073')
+        payload = {'shop': self.stops[0].shop_id, 'position': 1, 'clue': 'One shop',
+                   'questions-TOTAL_FORMS': 5, 'questions-INITIAL_FORMS': 0}
+        for key, value in {'text': 'One question?', 'option_a': 'First', 'option_b': 'Second',
+                           'option_c': 'Third', 'option_d': 'Fourth', 'correct_option': 'A'}.items():
+            payload[f'questions-0-{key}'] = value
+        self.assertEqual(self.client.post(self.url('add_stop', hunt.pk), payload).status_code, 302)
+        stop = hunt.stops.get()
+        self.assertEqual(stop.questions.count(), 1)
+        self.assertEqual(hunt.configuration_errors(), [])
+        self.client.post(self.url('manage_hunt', hunt.pk), {'action': 'publish'})
+        hunt.refresh_from_db(); self.assertTrue(hunt.active)
+        self.client.force_login(self.player)
+        self.client.post(self.url('start', hunt.pk))
+        self.scan_shop(stop)
+        response = self.client.post(self.url('questions', hunt.pk), {f'q_{stop.questions.get().pk}': 'A'})
+        self.assertEqual(response.status_code, 302)
+        visit = Visit.objects.get(stop=stop)
+        self.assertIsNotNone(visit.quiz_passed_at)
+        self.assertEqual(visit.point_events.count(), 2)
+
+    def test_home_bottom_navigation_omits_health(self):
+        import re
+        response = self.client.get('/')
+        nav = re.search(r'<nav class="opc-bottom-nav".*?</nav>', response.content.decode(), re.S).group()
+        self.assertNotIn('/health/', nav)
+        self.assertIn('/flicks/', nav)
 
     def test_business_deletion_preserves_account_deletion_and_pauses_route(self):
         self.start_hunt()

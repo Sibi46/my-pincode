@@ -30,8 +30,8 @@ class Hunt(models.Model):
             errors.append('Shop order must run from 1 without gaps.')
         for stop in stops:
             questions = list(stop.questions.all())
-            if len(questions) != 5 or sorted(q.position for q in questions) != [1, 2, 3, 4, 5]:
-                errors.append(f'Shop {stop.position} needs exactly five questions.')
+            if not 1 <= len(questions) <= 5 or sorted(q.position for q in questions) != list(range(1, len(questions) + 1)):
+                errors.append(f'Shop {stop.position} needs one to five questions in order.')
             if not stop.shop:
                 errors.append(f'Shop {stop.position} is no longer available. Create a new route or replace it before publishing.')
                 continue
