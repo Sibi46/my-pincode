@@ -1,0 +1,132 @@
+import uuid
+
+from django.conf import settings
+from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
+from django.db import models
+from django.utils import timezone
+
+from .storage import SelfieStorage
+
+
+class Hunt(models.Model):
+    title = models.CharField(max_length=150)
+    pincode = models.CharField(max_length=6, validators=[RegexValidator(r'^[1-9][0-9]{5}$', 'Enter a valid six-digit pincode.')])
+    description = models.TextField(max_length=1500, blank=True)
+    active = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return self.title
+
+    def configuration_errors(self):
+        stops = list(self.stops.prefetch_related('questions').order_by('position'))
+        if not stops:
+            return ['Add at least one shop before publishing.']
+        errors = []
+        if [s.position for s in stops] != list(range(1, len(stops) + 1)):
+            errors.append('Shop order must run from 1 without gaps.')
+        for stop in stops:
+            questions = list(stop.questions.all())
+            if len(questions) != 5 or sorted(q.position for q in questions) != [1, 2, 3, 4, 5]:
+                errors.append(f'Shop {stop.position} needs exactly five questions.')
+            if not stop.shop:
+                errors.append(f'Shop {stop.position} is no longer available. Create a new route or replace it before publishing.')
+                continue
+            if not stop.shop.user.is_active:
+                errors.append(f'Shop {stop.position} has an inactive business account.')
+            if stop.shop.user.pincode != self.pincode:
+                errors.append(f'Shop {stop.position} is outside this hunt’s pincode.')
+        return errors
+
+
+class Stop(models.Model):
+    hunt = models.ForeignKey(Hunt, on_delete=models.CASCADE, related_name='stops')
+    shop = models.ForeignKey('jobs.CompanyProfile', on_delete=models.SET_NULL, null=True, related_name='treasure_stops')
+    shop_name = models.CharField(max_length=200, blank=True)
+    position = models.PositiveSmallIntegerField(validators=[MinValueValidator(1)])
+    clue = models.TextField(max_length=2000)
+    qr_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+
+    class Meta:
+        ordering = ['position']
+        constraints = [
+            models.UniqueConstraint(fields=['hunt', 'position'], name='hunt_unique_stop_position'),
+            models.UniqueConstraint(fields=['hunt', 'shop'], name='hunt_unique_shop'),
+        ]
+
+    def __str__(self):
+        return f'{self.hunt}: shop {self.position}'
+
+    @property
+    def display_shop_name(self):
+        return self.shop.company_name if self.shop else self.shop_name
+
+    def save(self, *args, **kwargs):
+        if self.shop_id:
+            self.shop_name = self.shop.company_name
+        super().save(*args, **kwargs)
+
+
+class Question(models.Model):
+    OPTIONS = [('A', 'A'), ('B', 'B'), ('C', 'C'), ('D', 'D')]
+    stop = models.ForeignKey(Stop, on_delete=models.CASCADE, related_name='questions')
+    position = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(5)])
+    text = models.CharField(max_length=500)
+    option_a = models.CharField(max_length=200)
+    option_b = models.CharField(max_length=200)
+    option_c = models.CharField(max_length=200)
+    option_d = models.CharField(max_length=200)
+    correct_option = models.CharField(max_length=1, choices=OPTIONS)
+
+    class Meta:
+        ordering = ['position']
+        constraints = [models.UniqueConstraint(fields=['stop', 'position'], name='hunt_unique_question_position')]
+
+
+class Participation(models.Model):
+    hunt = models.ForeignKey(Hunt, on_delete=models.PROTECT, related_name='participations')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='treasure_hunts')
+    started_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['hunt', 'user'], name='hunt_unique_participation')]
+
+
+class Visit(models.Model):
+    SELFIE_STATES = [('none', 'Not added'), ('pending', 'Awaiting approval'), ('approved', 'Approved'), ('rejected', 'Needs a new photo'), ('skipped', 'Skipped')]
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    participation = models.ForeignKey(Participation, on_delete=models.CASCADE, related_name='visits')
+    stop = models.ForeignKey(Stop, on_delete=models.PROTECT, related_name='visits')
+    scanned_at = models.DateTimeField(null=True, blank=True)
+    quiz_passed_at = models.DateTimeField(null=True, blank=True)
+    last_answer_at = models.DateTimeField(null=True, blank=True)
+    answer_attempts = models.PositiveIntegerField(default=0)
+    selfie = models.FileField(storage=SelfieStorage(), upload_to='selfies/', blank=True)
+    selfie_status = models.CharField(max_length=10, choices=SELFIE_STATES, default='none')
+    skipped_at = models.DateTimeField(null=True, blank=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='reviewed_treasure_selfies')
+    review_note = models.CharField(max_length=500, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['participation', 'stop'], name='hunt_unique_visit')]
+
+
+class PointEvent(models.Model):
+    KINDS = [('qr', 'Shop QR scan'), ('quiz', 'Five correct answers'), ('selfie', 'Approved shop selfie')]
+    visit = models.ForeignKey(Visit, on_delete=models.CASCADE, related_name='point_events')
+    kind = models.CharField(max_length=10, choices=KINDS)
+    amount = models.PositiveSmallIntegerField(default=10, editable=False)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+
+    class Meta:
+        ordering = ['created_at', 'pk']
+        constraints = [
+            models.UniqueConstraint(fields=['visit', 'kind'], name='hunt_unique_point_event'),
+            models.CheckConstraint(condition=models.Q(amount=10), name='hunt_point_award_ten'),
+        ]
