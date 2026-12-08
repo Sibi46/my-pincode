@@ -239,6 +239,11 @@ class TreasureHuntTests(TestCase):
                 'image': self.photo()}, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
             self.assertEqual(response.status_code, 200, response.content)
             self.assertEqual(response.json()['url'], self.url('progress', self.hunt.pk))
+            progress = self.client.get(response.json()['url'])
+            self.assertTrue(progress.context['show_clue_popup'])
+            self.assertContains(progress, 'data-next-clue-popup')
+            self.assertContains(progress, 'PRIVATE CLUE 2')
+            self.assertFalse(self.client.get(response.json()['url']).context['show_clue_popup'])
             visit.refresh_from_db()
             flick = Flick.objects.get(pk=visit.flick_id)
             self.assertEqual(flick.moderation_status, 'pending')
@@ -248,6 +253,7 @@ class TreasureHuntTests(TestCase):
             self.assertNotContains(self.client.get('/flicks/'), 'My shop visit')
             duplicate = self.client.post('/flicks/post/', {'hunt_visit': str(visit.pk)}, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
             self.assertTrue(duplicate.json()['success'])
+            self.assertFalse(self.client.get(duplicate.json()['url']).context['show_clue_popup'])
             self.assertEqual(Flick.objects.count(), 1)
             review_flick(self.admin, flick.pk, 'rejected', reason='Shop not visible.', reviewed=True)
             self.assertEqual(points_summary(entry)['earned_points'], 20)
@@ -268,6 +274,19 @@ class TreasureHuntTests(TestCase):
         before = list(PointEvent.objects.values_list('pk', 'amount'))
         self.assertEqual(self.client.get('/flicks/post/?hunt_visit=' + str(visit.pk)).status_code, 200)
         self.assertEqual(list(PointEvent.objects.values_list('pk', 'amount')), before)
+
+    def test_final_shop_upload_shows_completion_popup(self):
+        Stop.objects.filter(pk=self.stops[1].pk).delete()
+        self.start_hunt(); self.scan_shop(self.stops[0])
+        self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0]))
+        visit = Visit.objects.get()
+        response = self.client.post('/flicks/post/', {'hunt_visit': str(visit.pk), 'caption': 'Final shop visit'},
+                                    HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertTrue(response.json()['success'])
+        progress = self.client.get(response.json()['url'])
+        self.assertTrue(progress.context['show_clue_popup'])
+        self.assertIsNotNone(progress.context['entry'].completed_at)
+        self.assertContains(progress, 'id="next-clue-title">Treasure Hunt completed!')
 
     def test_admin_errors_identify_duplicate_business_or_position(self):
         from .forms import StopForm

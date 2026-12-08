@@ -3757,6 +3757,7 @@ def post_flick(request):
     if request.method=='POST':
         ajax=request.headers.get('X-Requested-With')=='XMLHttpRequest'
         if form.is_valid():
+            new_hunt_step = False
             with transaction.atomic():
                 if hunt_visit:
                     hunt_visit=upload_visit(request,lock=True)
@@ -3764,8 +3765,10 @@ def post_flick(request):
                         target=reverse('treasure_hunt:progress',args=[hunt_visit.participation.hunt_id])
                         return JsonResponse({'success':True,'url':target,'status':'pending'}) if ajax else redirect(target)
                 flick=form.save(commit=False);flick.user=request.user;flick.moderation_status='pending';flick.save()
-                if hunt_visit:link_submission(hunt_visit,flick)
+                if hunt_visit:new_hunt_step=link_submission(hunt_visit,flick)
                 notify_submission(flick)
+            if new_hunt_step:
+                request.session['hunt_clue_popup']={'hunt':hunt_visit.participation.hunt_id,'visit':str(hunt_visit.pk)}
             target=reverse('treasure_hunt:progress',args=[hunt_visit.participation.hunt_id]) if hunt_visit else '/flicks/mine/'
             if ajax:return JsonResponse({'success':True,'url':target,'status':'pending'})
             messages.success(request,'Flick submitted for admin approval. It is not public yet.')

@@ -19,3 +19,5 @@
 
 /* Keep long questions and answer labels inside their cards on narrow screens. */
 .th-game .th-card{min-width:0;overflow-wrap:anywhere}.th-game .th-quiz fieldset{min-inline-size:0;width:100%;max-width:100%}.th-game .th-question-title{font-size:clamp(16px,3.8vw,22px);line-height:1.65;max-width:100%;margin:0 0 18px;overflow-wrap:anywhere;word-break:normal}.th-game .th-quiz [id^=id_q_] label{align-items:flex-start;overflow-wrap:anywhere}.th-game .th-quiz input[type=radio]{flex-shrink:0;margin-top:3px}
+
+.th-clue-popup{width:calc(100% - 32px);max-width:540px;max-height:85dvh;overflow-y:auto;border:1px solid #dce7df;border-radius:20px;padding:28px;background:#faf8f2;color:#17382e;font:inherit;overflow-wrap:anywhere;box-sizing:border-box}.th-clue-popup::backdrop{background:#071e18b8}.th-clue-popup h2{margin:0 0 16px;line-height:1.4}.th-clue-popup p{line-height:1.7}.th-popup-clue{padding:18px;margin:20px 0;background:#e5f0e8;border-radius:12px;font-weight:700;line-height:1.8}.th-clue-popup .th-button{display:block;width:100%;margin-top:12px;text-align:center}

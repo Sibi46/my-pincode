@@ -1,4 +1,14 @@
 (() => {
+  const cluePopup = document.querySelector('[data-next-clue-popup]');
+  if (cluePopup) {
+    if (typeof cluePopup.showModal === 'function') cluePopup.showModal();
+    else cluePopup.setAttribute('open', '');
+    cluePopup.querySelector('[data-clue-popup-close]').addEventListener('click', () => {
+      if (typeof cluePopup.close === 'function') cluePopup.close();
+      else cluePopup.removeAttribute('open');
+    });
+  }
+
   document.querySelectorAll('.th-game-nav a').forEach(link => {
     if (link.pathname === location.pathname && !link.hash) link.setAttribute('aria-current', 'page');
   });

@@ -130,9 +130,16 @@ def progress(request, pk):
     entry = get_object_or_404(Participation.objects.select_related('hunt'), hunt_id=pk, user=request.user)
     stop = current_stop(entry)
     visit = entry.visits.filter(stop=stop).first() if stop else None
+    popup = request.session.get('hunt_clue_popup', {})
+    show_clue_popup = False
+    if popup.get('hunt') == pk:
+        request.session.pop('hunt_clue_popup', None)
+        show_clue_popup = bool((entry.hunt.active or entry.completed_at) and entry.visits.filter(
+            pk=popup.get('visit'), completed_at__isnull=False, flick__isnull=False).exists())
     completed = entry.visits.filter(completed_at__isnull=False).select_related('stop__shop').prefetch_related('point_events').order_by('stop__position')
     return render(request, 'treasure_hunt/progress.html', {
         'entry': entry, 'hunt': entry.hunt, 'stop': stop, 'visit': visit,
+        'show_clue_popup': show_clue_popup,
         'completed': completed, 'done': completed.count(), 'total': entry.hunt.stops.count(),
         **points_summary(entry), 'flick_upload_url': upload_url(visit) if visit and visit.quiz_finished else '',
     })

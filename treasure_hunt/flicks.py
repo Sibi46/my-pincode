@@ -44,6 +44,8 @@ def upload_visit(request, *, lock=False):
 
 def link_submission(visit, flick):
     from .services import finish_shop
+    was_completed = bool(visit.completed_at)
     visit.flick = flick
     visit.save(update_fields=['flick'])
     finish_shop(visit.participation, visit)
+    return not was_completed
