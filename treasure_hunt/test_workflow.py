@@ -220,9 +220,11 @@ class HuntWorkflowTests(TestCase):
         self.hunt.refresh_from_db(); self.assertEqual(self.hunt.closes_at, deadline)
         self.assertFalse(self.hunt.is_open)
 
-    def test_delete_is_super_admin_only_csrf_protected_and_retains_history(self):
+    def test_delete_is_super_admin_only_csrf_protected_and_permanent(self):
         self.admin_start(); entry = self.join(self.a); self.complete(entry, current_stop(entry))
-        snapshot = list(PointEvent.objects.values_list('pk', 'amount'))
+        hunt_id = self.hunt.pk
+        token = self.hunt.stops.last().qr_token
+        flick_id = entry.visits.get().flick_id
         self.login(self.staff)
         self.assertEqual(self.client.post(self.url('delete', self.hunt.pk), {'confirmation': 'DELETE'}).status_code, 403)
         secure = Client(enforce_csrf_checks=True); secure.force_login(self.admin)
@@ -230,13 +232,29 @@ class HuntWorkflowTests(TestCase):
         self.login(self.admin)
         self.assertEqual(self.client.post(self.url('delete', self.hunt.pk), {'confirmation': 'no'}).status_code, 400)
         self.assertEqual(self.client.post(self.url('delete', self.hunt.pk), {'confirmation': 'DELETE'}).status_code, 302)
-        self.hunt.refresh_from_db(); self.assertIsNotNone(self.hunt.deleted_at)
-        self.assertEqual(list(PointEvent.objects.values_list('pk', 'amount')), snapshot)
-        self.assertEqual(self.hunt.stops.count(), 3)
-        self.assertEqual(self.client.post(self.url('manage_hunt', self.hunt.pk), {'action': 'start'}).status_code, 403)
+        self.assertFalse(Hunt.objects.filter(pk=hunt_id).exists())
+        self.assertFalse(Participation.objects.filter(hunt_id=hunt_id).exists())
+        self.assertFalse(Visit.objects.exists())
+        self.assertFalse(PointEvent.objects.exists())
+        self.assertFalse(Stop.objects.filter(hunt_id=hunt_id).exists())
+        self.assertFalse(Question.objects.filter(stop__hunt_id=hunt_id).exists())
+        self.assertTrue(Flick.objects.filter(pk=flick_id).exists())
+        self.assertTrue(CompanyProfile.objects.filter(pk=self.shops[0].pk).exists())
+        self.assertTrue(Hunt.objects.filter(pk=self.draft.pk).exists())
         self.login(self.a)
-        self.assertContains(self.client.get(self.url('progress', self.hunt.pk)), 'This hunt was deleted.')
-        self.assertEqual(self.client.post(self.url('check_in', self.hunt.stops.last().qr_token)).status_code, 403)
+        self.assertEqual(self.client.get(self.url('progress', hunt_id)).status_code, 404)
+        self.assertEqual(self.client.post(self.url('check_in', token)).status_code, 404)
+
+    def test_archived_hunt_can_be_permanently_deleted_with_its_submissions(self):
+        submission = self.submit()
+        self.decision(submission)
+        self.draft.deleted_at = timezone.now()
+        self.draft.save(update_fields=['deleted_at'])
+        self.login(self.admin)
+        self.assertContains(self.client.get(self.url('manage_hunt', self.draft.pk)), 'Permanently delete hunt')
+        self.assertEqual(self.client.post(self.url('delete', self.draft.pk), {'confirmation': 'DELETE'}).status_code, 302)
+        self.assertFalse(Hunt.objects.filter(pk=self.draft.pk).exists())
+        self.assertFalse(ShopSubmission.objects.filter(pk=submission.pk).exists())
 
     def test_owner_cannot_submit_as_another_business_and_nonowners_cannot_submit(self):
         self.login(self.a)

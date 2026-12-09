@@ -15,7 +15,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
 from jobs.models import CompanyProfile, AdminActivity
-from .models import Hunt, Stop, Question, Participation, ShopSubmission
+from .models import Hunt, Stop, Question, Participation, ShopSubmission, Visit
 from .forms import QuestionSet, StopForm
 from . import views as game
 
@@ -52,7 +52,7 @@ class ReviewForm(forms.Form):
 
 
 class DeleteForm(forms.Form):
-    confirmation = forms.CharField(label='Type DELETE to archive this hunt')
+    confirmation = forms.CharField(label='Type DELETE to permanently delete this hunt')
 
     def clean_confirmation(self):
         value = self.cleaned_data['confirmation']
@@ -228,12 +228,15 @@ def delete_hunt(request, pk):
     if request.method == 'POST' and form.is_valid():
         with transaction.atomic():
             hunt = Hunt.objects.select_for_update().get(pk=pk)
-            if not hunt.deleted_at:
-                hunt.deleted_at = timezone.now()
-                hunt.active = False
-                hunt.save(update_fields=['deleted_at', 'active'])
-                audit(request, hunt, 'hunt_delete', {'history_preserved': True})
-        messages.success(request, 'Hunt deleted from play. All participant progress and points remain in history.')
+            # Delete visits first because their stop relation deliberately uses PROTECT.
+            # Their point events cascade; private files are removed on commit by signals.
+            audit(request, hunt, 'hunt_delete', {'permanent': True,
+                'participants_deleted': hunt.participations.count(),
+                'shops_deleted': hunt.stops.count()})
+            Visit.objects.filter(participation__hunt=hunt).delete()
+            hunt.participations.all().delete()
+            hunt.delete()
+        messages.success(request, 'Hunt permanently deleted, including its progress, points, questions and shop submissions.')
         return redirect('treasure_hunt:manage')
     return render(request, 'treasure_hunt/delete.html', {'hunt': hunt, 'form': form},
                   status=400 if request.method == 'POST' else 200)
