@@ -27,7 +27,7 @@ def upload_visit(request, *, lock=False):
         Hunt.objects.select_for_update().get(pk=visit.participation.hunt_id)
         Participation.objects.select_for_update().get(pk=visit.participation_id)
         visit = Visit.objects.select_for_update().get(pk=visit_id)
-    if not visit.participation.hunt.active or not visit.scanned_at or not visit.quiz_finished:
+    if not visit.participation.hunt.is_open or not visit.scanned_at or not visit.quiz_finished:
         raise PermissionDenied('Scan this shop QR and submit all shop answers before uploading its Flick.')
     if visit.completed_at:
         if visit.flick_id:

@@ -2,6 +2,7 @@ import io
 from functools import wraps
 from urllib.parse import urlsplit
 from uuid import UUID
+from datetime import timedelta
 
 import qrcode
 from django.contrib import messages
@@ -18,7 +19,7 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 
 from .forms import HuntForm, StopForm, QuestionSet, AnswersForm, SelfieForm, PinLookupForm
 from .models import Hunt, Stop, Question, Participation, Visit
-from .services import award_points, deduct_wrong_answer, finish_shop, points_summary, scoreboard
+from .services import award_points, deduct_wrong_answer, finish_shop, points_summary, scoreboard, open_hunts, next_stop, clue_text
 from .flicks import upload_url
 
 
@@ -37,22 +38,21 @@ def manager_only(view):
 
 
 def current_stop(entry):
-    done = entry.visits.filter(completed_at__isnull=False).values('stop_id')
-    return entry.hunt.stops.exclude(pk__in=done).select_related('shop', 'shop__user').order_by('position').first()
+    return next_stop(entry)
 
 
 def allowed_hunt(hunt):
-    if not hunt.active:
-        raise PermissionDenied('This hunt is currently paused or has not been published.')
+    if not hunt.is_open:
+        raise PermissionDenied('This hunt is paused, not yet started, deleted or closed. Hunts close 60 days after starting; saved points remain available.')
 
 
 def editable(hunt):
-    return not hunt.active and not hunt.participations.exists()
+    return not hunt.active and not hunt.deleted_at and not hunt.is_closed and not hunt.participations.exists()
 
 
 @require_safe
 def index(request):
-    hunts = Hunt.objects.filter(active=True, pincode='600073').annotate(shop_count=Count('stops'))
+    hunts = open_hunts().filter(pincode='600073').annotate(shop_count=Count('stops'))
     pin_form = PinLookupForm(request.GET if 'pincode' in request.GET else None)
     if pin_form.is_bound:
         hunts = hunts.filter(pincode=pin_form.cleaned_data['pincode']) if pin_form.is_valid() else hunts.none()
@@ -83,7 +83,7 @@ def my_points(request):
 def action(request, activity):
     if activity not in {'scan', 'questions', 'selfie'}:
         return HttpResponseBadRequest('Unknown hunt activity.')
-    entries = Participation.objects.filter(user=request.user, hunt__active=True, completed_at__isnull=True).select_related('hunt').order_by('-started_at', '-pk')
+    entries = Participation.objects.filter(user=request.user, hunt__in=open_hunts(), completed_at__isnull=True).select_related('hunt').order_by('-started_at', '-pk')
     if entries.count() == 1:
         entry = entries.first()
         stop = current_stop(entry)
@@ -101,13 +101,13 @@ def action(request, activity):
         return redirect('treasure_hunt:' + activity, pk=entry.hunt_id)
     return render(request, 'treasure_hunt/action.html', {
         'activity': activity, 'entries': entries,
-        'hunts': Hunt.objects.filter(active=True),
+        'hunts': open_hunts(),
     })
 
 
 @require_safe
 def detail(request, pk):
-    hunt = get_object_or_404(Hunt, pk=pk, active=True)
+    hunt = get_object_or_404(open_hunts(), pk=pk)
     entry = Participation.objects.filter(hunt=hunt, user=request.user).first() if request.user.is_authenticated else None
     return render(request, 'treasure_hunt/detail.html', {'hunt': hunt, 'entry': entry, 'shop_count': hunt.stops.count()})
 
@@ -120,7 +120,10 @@ def start(request, pk):
         allowed_hunt(hunt)
         if hunt.configuration_errors():
             return HttpResponseBadRequest('This hunt is not ready. Please contact the organiser.')
-        Participation.objects.get_or_create(hunt=hunt, user=request.user)
+        entry, created = Participation.objects.get_or_create(hunt=hunt, user=request.user)
+        if created:
+            entry.selected_stop = hunt.stops.order_by('position').first()
+            entry.save(update_fields=['selected_stop'])
     return redirect('treasure_hunt:progress', pk=pk)
 
 
@@ -134,12 +137,13 @@ def progress(request, pk):
     show_clue_popup = False
     if popup.get('hunt') == pk:
         request.session.pop('hunt_clue_popup', None)
-        show_clue_popup = bool((entry.hunt.active or entry.completed_at) and entry.visits.filter(
+        show_clue_popup = bool((entry.hunt.is_open or entry.completed_at) and entry.visits.filter(
             pk=popup.get('visit'), completed_at__isnull=False, flick__isnull=False).exists())
     completed = entry.visits.filter(completed_at__isnull=False).select_related('stop__shop').prefetch_related('point_events').order_by('stop__position')
     return render(request, 'treasure_hunt/progress.html', {
         'entry': entry, 'hunt': entry.hunt, 'stop': stop, 'visit': visit,
         'show_clue_popup': show_clue_popup,
+        'clue_text': clue_text(entry, stop) if entry.hunt.is_open else '',
         'completed': completed, 'done': completed.count(), 'total': entry.hunt.stops.count(),
         **points_summary(entry), 'flick_upload_url': upload_url(visit) if visit and visit.quiz_finished else '',
     })
@@ -186,6 +190,9 @@ def check_in(request, token):
             messages.info(request, 'You have already completed this hunt. Your progress and points are saved; scanning again does not restart it.')
             return redirect('treasure_hunt:progress', pk=hunt.pk)
         allowed_hunt(hunt)
+        if not entry:
+            messages.info(request, 'Tap Start to join this hunt and see your first clue before scanning a shop QR.')
+            return redirect('treasure_hunt:detail', pk=hunt.pk)
         next_stop = current_stop(entry) if entry else hunt.stops.order_by('position').first()
         if not next_stop or next_stop.pk != stop.pk:
             raise PermissionDenied('Complete your current shop before scanning another shop.')
@@ -344,6 +351,8 @@ def manage(request):
     form = HuntForm(request.POST or None)
     if request.method == 'POST' and form.is_valid():
         hunt = form.save()
+        from .workflow import audit
+        audit(request, hunt, 'hunt_create')
         return redirect('treasure_hunt:manage_hunt', pk=hunt.pk)
     return render(request, 'treasure_hunt/manage.html', {'hunts': Hunt.objects.annotate(player_count=Count('participations', distinct=True)), 'form': form})
 
@@ -351,24 +360,42 @@ def manage(request):
 @manager_only
 @require_http_methods(['GET', 'POST'])
 def manage_hunt(request, pk):
+    from .workflow import audit
     hunt = get_object_or_404(Hunt, pk=pk)
     form = HuntForm(instance=hunt)
     if request.method == 'POST':
         with transaction.atomic():
             hunt = Hunt.objects.select_for_update().get(pk=pk)
             action = request.POST.get('action')
-            if action == 'publish':
+            if hunt.deleted_at:
+                raise PermissionDenied('Deleted hunts are read-only. Saved points and history remain available.')
+            if action in {'publish', 'start'}:
+                if hunt.is_closed:
+                    messages.error(request, 'This hunt is closed. Create a new hunt; restarting cannot reset the 60-day limit.')
+                    return redirect('treasure_hunt:manage_hunt', pk=pk)
                 errors = hunt.configuration_errors()
                 if errors:
                     for error in errors:
                         messages.error(request, error)
                 else:
                     hunt.active = True
-                    hunt.save(update_fields=['active'])
-                    messages.success(request, 'Treasure Hunt published.')
+                    if not hunt.starts_at:
+                        hunt.starts_at = timezone.now()
+                    if not hunt.closes_at:
+                        hunt.closes_at = hunt.starts_at + timedelta(days=60)
+                    hunt.save(update_fields=['active', 'starts_at', 'closes_at'])
+                    audit(request, hunt, 'hunt_start', {'closes_at': hunt.closes_at.isoformat()})
+                    messages.success(request, 'Treasure Hunt started/scheduled. It closes automatically 60 days after its start time.')
+            elif action == 'close':
+                hunt.active = False
+                hunt.closed_at = hunt.closed_at or timezone.now()
+                hunt.save(update_fields=['active', 'closed_at'])
+                audit(request, hunt, 'hunt_close')
+                messages.success(request, 'Hunt closed. Progress, points and pending Flick reviews are preserved.')
             elif action == 'pause':
                 hunt.active = False
                 hunt.save(update_fields=['active'])
+                audit(request, hunt, 'hunt_pause')
                 messages.success(request, 'Treasure Hunt paused. Participant progress is retained.')
             elif action == 'save':
                 if not editable(hunt):

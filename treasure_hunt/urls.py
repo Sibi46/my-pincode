@@ -1,10 +1,17 @@
 from django.urls import path
 from . import views
+from . import workflow
 
 app_name = 'treasure_hunt'
 urlpatterns = [
     path('', views.index, name='index'),
     path('points/', views.my_points, name='points'),
+    path('shop-owner/', workflow.owner_submit, name='owner_submit'),
+    path('shop-owner/<int:pk>/qr/', workflow.owner_qr, name='owner_qr'),
+    path('manage/submissions/', workflow.submission_queue, name='submissions'),
+    path('manage/submissions/<int:pk>/', workflow.review_submission, name='review_submission'),
+    path('manage/<int:pk>/delete/', workflow.delete_hunt, name='delete'),
+    path('<int:pk>/change-clue/', workflow.change_clue, name='change_clue'),
     path('action/<str:activity>/', views.action, name='action'),
     path('manage/', views.manage, name='manage'),
     path('manage/<int:pk>/', views.manage_hunt, name='manage_hunt'),

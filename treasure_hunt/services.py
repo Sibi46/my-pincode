@@ -5,6 +5,33 @@ from django.utils import timezone
 from .models import Participation, PointEvent
 
 
+def open_hunts():
+    from .models import Hunt
+    from django.db.models import Q
+    now = timezone.now()
+    return Hunt.objects.filter(active=True, deleted_at__isnull=True, closed_at__isnull=True).filter(
+        Q(starts_at__isnull=True) | Q(starts_at__lte=now)).filter(Q(closes_at__isnull=True) | Q(closes_at__gt=now))
+
+
+def next_stop(entry):
+    done = entry.visits.filter(completed_at__isnull=False).values('stop_id')
+    remaining = entry.hunt.stops.exclude(pk__in=done).select_related('shop', 'shop__user')
+    if entry.selected_stop_id:
+        selected = remaining.filter(pk=entry.selected_stop_id).first()
+        if selected:
+            return selected
+    return remaining.order_by('position').first()
+
+
+def clue_text(entry, stop):
+    if not stop:
+        return ''
+    first = entry.hunt.stops.order_by('position').values_list('pk', flat=True).first()
+    if stop.pk == first and entry.hunt.first_clue and not entry.visits.filter(completed_at__isnull=False).exists():
+        return entry.hunt.first_clue
+    return stop.clue
+
+
 def award_points(visit, kind):
     """Called within the hunt/participant transaction, never with client amounts."""
     eligible = {
@@ -30,13 +57,20 @@ def finish_shop(entry, visit):
         raise ValueError('Complete the QR and quiz first.')
     if not visit.flick_id and visit.selfie_status not in {'pending', 'approved', 'rejected', 'skipped'}:
         raise ValueError('Choose to upload or skip the optional selfie.')
-    if not visit.completed_at:
+    new_completion = not visit.completed_at
+    if new_completion:
         visit.completed_at = timezone.now()
         visit.save(update_fields=['completed_at'])
     done = entry.visits.filter(completed_at__isnull=False).values('stop_id')
-    if not entry.completed_at and not entry.hunt.stops.exclude(pk__in=done).exists():
+    remaining = entry.hunt.stops.exclude(pk__in=done)
+    if not entry.completed_at and not remaining.exists():
         entry.completed_at = visit.completed_at
-        entry.save(update_fields=['completed_at'])
+        entry.selected_stop = None
+        entry.save(update_fields=['completed_at', 'selected_stop'])
+    elif new_completion:
+        entry.selected_stop = (remaining.filter(position__gt=visit.stop.position).order_by('position').first()
+                               or remaining.order_by('position').first())
+        entry.save(update_fields=['selected_stop'])
 
 
 def scoreboard(hunt):

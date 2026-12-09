@@ -1,5 +1,6 @@
 import uuid
 import warnings
+from datetime import timedelta
 from io import BytesIO
 
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -24,6 +25,19 @@ class PinLookupForm(forms.Form):
 
 
 class HuntForm(forms.ModelForm):
+    first_clue = forms.CharField(max_length=2000, widget=forms.Textarea(attrs={'rows': 3}),
+        help_text='The opening clue must lead to the lowest-position shop. Participants see it after Start.')
+
+    def save(self, commit=True):
+        hunt = super().save(commit=False)
+        if hunt.starts_at:
+            hunt.closes_at = hunt.starts_at + timedelta(days=60)
+        else:
+            hunt.closes_at = None
+        if commit:
+            hunt.save()
+        return hunt
+
     def clean_pincode(self):
         value = self.cleaned_data['pincode']
         validate_pincode(value)
@@ -31,8 +45,10 @@ class HuntForm(forms.ModelForm):
 
     class Meta:
         model = Hunt
-        fields = ['title', 'pincode', 'description']
-        widgets = {'description': forms.Textarea(attrs={'rows': 3})}
+        fields = ['title', 'pincode', 'description', 'first_clue', 'starts_at']
+        widgets = {'description': forms.Textarea(attrs={'rows': 3}),
+                   'starts_at': forms.DateTimeInput(format='%Y-%m-%dT%H:%M', attrs={'type': 'datetime-local'})}
+        help_texts = {'starts_at': 'Optional scheduled start (India time). Otherwise Start begins now. Closes after 60 days; pausing does not reset this clock.'}
 
 
 class StopForm(forms.ModelForm):

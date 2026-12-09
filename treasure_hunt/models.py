@@ -1,4 +1,5 @@
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
@@ -12,6 +13,11 @@ class Hunt(models.Model):
     title = models.CharField(max_length=150)
     pincode = models.CharField(max_length=6, validators=[RegexValidator(r'^[1-9][0-9]{5}$', 'Enter a valid six-digit pincode.')])
     description = models.TextField(max_length=1500, blank=True)
+    first_clue = models.TextField(max_length=2000, blank=True)
+    starts_at = models.DateTimeField(null=True, blank=True)
+    closes_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
     active = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -20,6 +26,37 @@ class Hunt(models.Model):
 
     def __str__(self):
         return self.title
+
+    def save(self, *args, **kwargs):
+        changed = set()
+        if self.active and not self.starts_at and not self.closed_at and not self.deleted_at:
+            self.starts_at = timezone.now()
+            changed.add('starts_at')
+        if self.starts_at and not self.closes_at:
+            self.closes_at = self.starts_at + timedelta(days=60)
+            changed.add('closes_at')
+        if kwargs.get('update_fields') is not None:
+            kwargs['update_fields'] = set(kwargs['update_fields']) | changed
+        super().save(*args, **kwargs)
+
+    @property
+    def is_closed(self):
+        return bool(self.closed_at or (self.closes_at and timezone.now() >= self.closes_at))
+
+    @property
+    def is_open(self):
+        return bool(self.active and not self.deleted_at and not self.is_closed
+                    and (not self.starts_at or self.starts_at <= timezone.now()))
+
+    @property
+    def status_label(self):
+        if self.deleted_at:
+            return 'Deleted (history)'
+        if self.is_closed:
+            return 'Closed'
+        if self.active and self.starts_at and self.starts_at > timezone.now():
+            return 'Scheduled'
+        return 'Running' if self.is_open else 'Draft / paused'
 
     def configuration_errors(self):
         stops = list(self.stops.prefetch_related('questions').order_by('position'))
@@ -92,6 +129,7 @@ class Participation(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='treasure_hunts')
     started_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(null=True, blank=True)
+    selected_stop = models.ForeignKey(Stop, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['hunt', 'user'], name='hunt_unique_participation')]
@@ -137,3 +175,24 @@ class PointEvent(models.Model):
             models.UniqueConstraint(fields=['visit', 'kind'], name='hunt_unique_point_event'),
             models.CheckConstraint(condition=(models.Q(kind='wrong', amount=-5) | models.Q(kind__in=['qr', 'quiz', 'selfie'], amount=10)), name='hunt_point_amount_policy'),
         ]
+
+
+class ShopSubmission(models.Model):
+    STATUS = [('pending', 'Pending review'), ('approved', 'Approved'), ('rejected', 'Rejected')]
+    hunt = models.ForeignKey(Hunt, on_delete=models.CASCADE, related_name='shop_submissions')
+    shop = models.ForeignKey('jobs.CompanyProfile', null=True, on_delete=models.SET_NULL)
+    shop_name = models.CharField(max_length=200)
+    submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='hunt_submissions')
+    clue = models.TextField(max_length=2000)
+    questions = models.JSONField(default=list)
+    status = models.CharField(max_length=10, choices=STATUS, default='pending')
+    review_note = models.CharField(max_length=2000, blank=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    approved_stop = models.ForeignKey(Stop, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+        constraints = [models.UniqueConstraint(fields=['hunt', 'shop'], name='hunt_unique_shop_submission')]
