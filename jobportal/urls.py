@@ -5,6 +5,7 @@ from django.views.i18n import set_language
 from django.conf import settings
 from django.conf.urls.static import static
 from jobs import views
+from treasure_hunt import views as hunt_views
 from jobs import business_reviews
 from jobs import account
 from jobs import flick_moderation
@@ -43,7 +44,8 @@ urlpatterns = [
     path('news/', include('newsdesk.urls')),
     path('network/', include('portal.network_urls')),
     path('admin/',                  admin.site.urls),
-    path('',                        views.home,               name='home'),
+    path('',                        hunt_views.index,         name='home'),
+    path('explore/',                 views.home,               name='explore'),
     path('favicon.ico',             views.favicon,            name='favicon'),
     path('api/pincode/<str:pin>/',  postal_areas.pincode_lookup, name='api_pincode_lookup'),
 

@@ -69,6 +69,9 @@ def metadata(request):
         'image': origin() + '/static/images/ourpincod.jpeg',
     }
     if name == 'home':
+        data.update(title='Treasure Hunt in Selaiyur 600073 | OURPINCODE',
+                    description='Explore local shops in Selaiyur 600073. Follow clues, scan shop QR codes and play the OURPINCODE Treasure Hunt.', indexable=True)
+    elif name == 'explore':
         data.update(title='Selaiyur 600073 Jobs, Shops & Offers | OURPINCODE',
                     description='Discover local shops, businesses, jobs and offers in Selaiyur, pincode 600073. Connect with your neighbourhood on OURPINCODE.', indexable=True)
     elif name == 'job_list':

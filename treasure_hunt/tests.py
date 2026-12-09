@@ -439,7 +439,7 @@ class TreasureHuntTests(TestCase):
     def test_home_bottom_navigation_omits_health(self):
         import re
         response = self.client.get('/')
-        nav = re.search(r'<nav class="opc-bottom-nav".*?</nav>', response.content.decode(), re.S).group()
+        nav = re.search(r'<nav class="th-game-nav".*?</nav>', response.content.decode(), re.S).group()
         self.assertNotIn('/health/', nav)
         self.assertIn('/flicks/', nav)
 
@@ -614,9 +614,12 @@ class TreasureHuntTests(TestCase):
         self.assertRedirects(self.client.get(self.url('action', 'selfie')), '/flicks/post/?hunt_visit=' + str(Visit.objects.get(stop=self.stops[0], participation__user=self.player).pk))
         self.assertEqual(PointEvent.objects.count(), 2)
 
-    def test_treasure_feature_link_preserves_existing_homepage(self):
+    def test_treasure_home_preserves_public_explore_page(self):
         self.client.logout()
         response = self.client.get(reverse('home'))
+        self.assertContains(response, 'The Great Pin Code')
+        self.assertContains(response, 'href="/explore/"')
+        response = self.client.get(reverse('explore'))
         self.assertContains(response, 'Everything nearby.')
         self.assertContains(response, 'href="/treasure-hunt/"')
         response = self.client.get(self.url('index'))
@@ -633,7 +636,7 @@ class TreasureHuntTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context['total_points'], 10)
         self.assertEqual([row.pk for row in response.context['entries']], [entry.pk])
-        self.assertContains(response, 'href="/#all-features"')
+        self.assertContains(response, 'href="/explore/#all-features"')
         self.assertContains(response, '<span>Flick</span>')
         self.client.logout()
         self.assertEqual(self.client.get(self.url('points')).status_code, 302)

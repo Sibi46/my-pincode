@@ -74,7 +74,7 @@ class SEOTests(TestCase):
 
     def test_home_metadata_and_json_ld(self):
         response = self.client.get('/', HTTP_USER_AGENT='Googlebot')
-        self.assertContains(response, '<title>Selaiyur 600073 Jobs, Shops &amp; Offers | OURPINCODE</title>', html=True)
+        self.assertContains(response, '<title>Treasure Hunt in Selaiyur 600073 | OURPINCODE</title>', html=True)
         self.assertContains(response, '<link rel="canonical" href="https://ourpincode.com/">', html=True)
         self.assertContains(response, 'content="index,follow"')
         self.assertNotIn('X-Robots-Tag', response)
