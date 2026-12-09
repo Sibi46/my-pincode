@@ -60,6 +60,8 @@ def index(request):
     entries = Participation.objects.filter(user=request.user).select_related('hunt').annotate(
         earned=Coalesce(Sum('visits__point_events__amount'), Value(0), output_field=IntegerField())
     ) if request.user.is_authenticated else []
+    if request.user.is_authenticated:
+        hunts = hunts.exclude(participations__user=request.user)
     return render(request, 'treasure_hunt/index.html', {'hunts': hunts, 'entries': entries,
         'manager': is_manager(request.user), 'pin_form': pin_form})
 
