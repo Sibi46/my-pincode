@@ -7,6 +7,7 @@ urlpatterns = [
     path('', views.index, name='index'),
     path('points/', views.my_points, name='points'),
     path('shop-owner/', workflow.owner_submit, name='owner_submit'),
+    path('shop-owner/approval-notice/', workflow.approval_notice, name='approval_notice'),
     path('shop-owner/<int:pk>/qr/', workflow.owner_qr, name='owner_qr'),
     path('manage/submissions/', workflow.submission_queue, name='submissions'),
     path('manage/submissions/<int:pk>/', workflow.review_submission, name='review_submission'),

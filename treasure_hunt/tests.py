@@ -140,6 +140,16 @@ class TreasureHuntTests(TestCase):
         visit.refresh_from_db(); self.assertIsNotNone(visit.quiz_passed_at)
         self.assertEqual(points_summary(entry)['earned_points'], 20)
 
+    def test_correct_answer_message_on_flick_page_uses_success_style(self):
+        entry = self.start_hunt(); self.scan_shop(self.stops[0])
+        self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0]))
+        visit = Visit.objects.get(participation=entry, stop=self.stops[0])
+        response = self.client.get('/flicks/post/?hunt_visit=' + str(visit.pk))
+        self.assertContains(response, 'flick-message flick-message-success')
+        self.assertContains(response, 'Correct answer: +10 points.')
+        self.assertContains(response, 'Upload Flick &amp; see next clue')
+        self.assertNotContains(response, 'flick-message flick-message-error')
+
     def test_successive_players_receive_different_random_questions_from_the_pool(self):
         assigned_ids = []
         for number in range(6):

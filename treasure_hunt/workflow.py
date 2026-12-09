@@ -8,13 +8,13 @@ from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Q, Max
-from django.http import HttpResponseBadRequest, HttpResponse
+from django.http import HttpResponseBadRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
-from jobs.models import CompanyProfile, AdminActivity
+from jobs.models import CompanyProfile, AdminActivity, UserNotification
 from .models import Hunt, Stop, Question, Participation, ShopSubmission, Visit
 from .forms import QuestionSet, StopForm
 from . import views as game
@@ -172,6 +172,12 @@ def review_submission(request, pk):
                     submission.reviewed_by = request.user
                     submission.reviewed_at = timezone.now()
                     submission.save()
+                    if submission.status == 'approved':
+                        UserNotification.objects.get_or_create(user=submission.submitted_by,
+                            title='Treasure Hunt shop approved',
+                            link=reverse('treasure_hunt:owner_qr', args=[submission.pk]),
+                            defaults={'notif_type': 'success', 'message':
+                                f'{submission.shop_name} is approved for {hunt.title}. Your shop QR is ready.'})
                     audit(request, hunt, 'hunt_shop_' + submission.status,
                           {'submission': submission.pk, 'position': form.cleaned_data.get('position'), 'note': submission.review_note})
                     messages.success(request, 'Shop submission ' + submission.status + '.')
@@ -236,6 +242,9 @@ def delete_hunt(request, pk):
             audit(request, hunt, 'hunt_delete', {'permanent': True,
                 'participants_deleted': hunt.participations.count(),
                 'shops_deleted': hunt.stops.count()})
+            notice_links = [reverse('treasure_hunt:owner_qr', args=[pk])
+                for pk in hunt.shop_submissions.values_list('pk', flat=True)]
+            UserNotification.objects.filter(title='Treasure Hunt shop approved', link__in=notice_links).delete()
             Visit.objects.filter(participation__hunt=hunt).delete()
             hunt.participations.all().delete()
             hunt.delete()
@@ -243,3 +252,27 @@ def delete_hunt(request, pk):
         return redirect('treasure_hunt:manage')
     return render(request, 'treasure_hunt/delete.html', {'hunt': hunt, 'form': form},
                   status=400 if request.method == 'POST' else 200)
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def approval_notice(request):
+    # Only this owner's currently approved, existing shops can produce a popup.
+    ids = ShopSubmission.objects.filter(submitted_by=request.user, status='approved',
+        hunt__deleted_at__isnull=True, approved_stop__isnull=False).values_list('pk', flat=True)
+    links = [reverse('treasure_hunt:owner_qr', args=[pk]) for pk in ids]
+    notices = UserNotification.objects.filter(user=request.user,
+        title='Treasure Hunt shop approved', link__in=links)
+    if request.method == 'POST':
+        try:
+            notice_id = int(request.POST.get('notification', ''))
+        except (ValueError, TypeError):
+            return HttpResponseBadRequest('Invalid notification.')
+        notice = get_object_or_404(notices, pk=notice_id)
+        notices.filter(pk=notice.pk).update(is_read=True)
+        return JsonResponse({'success': True})
+    notice = notices.filter(is_read=False).order_by('created_at', 'pk').first()
+    response = JsonResponse({'notification': {'id': notice.pk, 'title': notice.title,
+        'message': notice.message, 'link': notice.link} if notice else None})
+    response['Cache-Control'] = 'private, no-store'
+    return response

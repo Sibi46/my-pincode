@@ -6,7 +6,7 @@ from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from jobs.models import User, CompanyProfile, Flick
+from jobs.models import User, CompanyProfile, Flick, UserNotification
 from .models import Hunt, Stop, Question, Participation, Visit, PointEvent, ShopSubmission
 from .services import points_summary
 from .views import current_stop
@@ -97,6 +97,28 @@ class HuntWorkflowTests(TestCase):
         changed = self.proposal(clue='Not approved edit')
         self.assertEqual(self.client.post(self.url('owner_submit'), changed).status_code, 200)
         stop.refresh_from_db(); self.assertEqual(stop.clue, 'OWNER SUBMITTED CLUE')
+
+    def test_shop_approval_notice_is_owner_only_persistent_and_dismissed_once(self):
+        submission = self.submit()
+        self.login(self.owners[0])
+        self.assertIsNone(self.client.get(self.url('approval_notice')).json()['notification'])
+        self.decision(submission)
+        notice = UserNotification.objects.get(user=self.owners[0], title='Treasure Hunt shop approved')
+        self.login(self.owners[1])
+        self.assertIsNone(self.client.get(self.url('approval_notice')).json()['notification'])
+        self.assertEqual(self.client.post(self.url('approval_notice'), {'notification': notice.pk}).status_code, 404)
+        self.login(self.owners[0])
+        data = self.client.get(self.url('approval_notice')).json()['notification']
+        self.assertEqual(data['id'], notice.pk)
+        self.assertEqual(data['link'], self.url('owner_qr', submission.pk))
+        self.assertIn(submission.shop_name, data['message'])
+        self.client.get(self.url('approval_notice')); notice.refresh_from_db()
+        self.assertFalse(notice.is_read)
+        secure = Client(enforce_csrf_checks=True); secure.force_login(self.owners[0])
+        self.assertEqual(secure.post(self.url('approval_notice'), {'notification': notice.pk}).status_code, 403)
+        self.assertEqual(self.client.post(self.url('approval_notice'), {'notification': notice.pk}).status_code, 200)
+        notice.refresh_from_db(); self.assertTrue(notice.is_read)
+        self.assertIsNone(self.client.get(self.url('approval_notice')).json()['notification'])
 
     def test_rejection_requires_feedback_and_owner_can_resubmit(self):
         submission = self.submit()
