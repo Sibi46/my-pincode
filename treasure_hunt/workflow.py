@@ -26,13 +26,16 @@ def accepting_hunts():
 
 
 class ProposalForm(forms.Form):
-    hunt = forms.ModelChoiceField(queryset=Hunt.objects.none())
+    hunt = forms.ModelChoiceField(queryset=Hunt.objects.none(), empty_label=None)
     clue = forms.CharField(max_length=2000, widget=forms.Textarea(attrs={'rows': 4}),
         help_text='A clue that leads participants to your shop. Do not reveal another shop or its answers.')
 
     def __init__(self, *args, shop, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['hunt'].queryset = accepting_hunts().filter(pincode=shop.user.pincode)
+        first_hunt = self.fields['hunt'].queryset.first()
+        if first_hunt:
+            self.initial.setdefault('hunt', first_hunt.pk)
 
 
 class ReviewForm(forms.Form):
