@@ -1,3 +1,4 @@
+from secrets import choice as choose_question
 import io
 from functools import wraps
 from urllib.parse import urlsplit
@@ -94,7 +95,7 @@ def action(request, activity):
             messages.info(request, 'Scan your current shop QR first, then answer its questions to unlock the optional selfie.')
             return redirect('treasure_hunt:scan', pk=entry.hunt_id)
         if activity == 'selfie' and not visit.quiz_finished:
-            messages.info(request, 'Submit all shop answers to unlock the optional Flick.')
+            messages.info(request, 'Answer your assigned shop question to unlock the optional Flick.')
             return redirect('treasure_hunt:questions', pk=entry.hunt_id)
         if activity == 'selfie':
             return redirect(upload_url(visit))
@@ -226,7 +227,17 @@ def questions(request, pk):
         items = list(stop.questions.order_by('position'))
         if not 1 <= len(items) <= 5:
             return HttpResponseBadRequest('This shop needs one to five configured questions. Contact the organiser.')
-        form = AnswersForm(request.POST or None, questions=items)
+        if not visit.assigned_question_id:
+            # Balance assignments across the pool, with random ties. Hunt row locking
+            # serializes allocation so successive players receive different questions.
+            pool = list(stop.questions.annotate(assignments=Count('assigned_visits')))
+            minimum = min(q.assignments for q in pool)
+            visit.assigned_question = choose_question([q for q in pool if q.assignments == minimum])
+            visit.save(update_fields=['assigned_question'])
+        items = [q for q in items if q.pk == visit.assigned_question_id]
+        if not items:
+            return HttpResponseBadRequest('Your assigned question is unavailable. Contact the organiser.')
+        form = AnswersForm(request.POST if request.method == 'POST' else None, questions=items)
         if request.method == 'POST' and form.is_valid():
             now = timezone.now()
             if visit.last_answer_at and (now - visit.last_answer_at).total_seconds() < 2:
@@ -241,10 +252,10 @@ def questions(request, pk):
                 visit.save(update_fields=['answer_attempts', 'last_answer_at', 'quiz_passed_at', 'quiz_submitted_at'])
                 if correct == len(items):
                     award_points(visit, 'quiz')
-                    messages.success(request, 'All answers correct: +10 points. Continue to your Flick.')
+                    messages.success(request, 'Correct answer: +10 points. Continue to your Flick.')
                 else:
                     deduct_wrong_answer(visit)
-                    messages.warning(request, f'{correct} of {len(items)} answers correct: 5 points deducted once. Continue to your Flick.')
+                    messages.warning(request, 'Wrong answer: 5 points deducted once. Continue to your Flick.')
                 return redirect(upload_url(visit))
     return render(request, 'treasure_hunt/questions.html', {'hunt': hunt, 'entry': entry, 'stop': stop, 'form': form})
 

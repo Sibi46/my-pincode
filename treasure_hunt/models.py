@@ -143,6 +143,7 @@ class Visit(models.Model):
     scanned_at = models.DateTimeField(null=True, blank=True)
     quiz_passed_at = models.DateTimeField(null=True, blank=True)
     quiz_submitted_at = models.DateTimeField(null=True, blank=True)
+    assigned_question = models.ForeignKey(Question, null=True, blank=True, on_delete=models.SET_NULL, related_name='assigned_visits')
     last_answer_at = models.DateTimeField(null=True, blank=True)
     answer_attempts = models.PositiveIntegerField(default=0)
     selfie = models.FileField(storage=SelfieStorage(), upload_to='selfies/', blank=True)

@@ -3,6 +3,7 @@ import shutil
 import uuid
 from pathlib import Path
 from datetime import timedelta
+from unittest.mock import patch
 
 from PIL import Image
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -117,9 +118,47 @@ class TreasureHuntTests(TestCase):
         self.scan_shop(self.stops[0])
         self.assertEqual(Visit.objects.count(), 1)
 
+    def test_one_question_is_persisted_and_other_question_answers_cannot_replace_it(self):
+        entry = self.start_hunt(); self.scan_shop(self.stops[0])
+        response = self.client.get(self.url('questions', self.hunt.pk))
+        self.assertEqual(len(response.context['form'].fields), 1)
+        visit = Visit.objects.get(participation=entry, stop=self.stops[0])
+        assigned = visit.assigned_question
+        self.assertIsNotNone(assigned)
+        for question in self.stops[0].questions.exclude(pk=assigned.pk):
+            self.assertNotIn(f'q_{question.pk}', response.context['form'].fields)
+        with patch('treasure_hunt.views.choose_question') as choose:
+            response = self.client.get(self.url('questions', self.hunt.pk))
+            choose.assert_not_called()
+        self.assertEqual(list(response.context['form'].fields), [f'q_{assigned.pk}'])
+        other = self.stops[0].questions.exclude(pk=assigned.pk).first()
+        response = self.client.post(self.url('questions', self.hunt.pk), {f'q_{other.pk}': 'B'})
+        self.assertEqual(response.status_code, 200)
+        visit.refresh_from_db(); self.assertFalse(visit.quiz_finished)
+        response = self.client.post(self.url('questions', self.hunt.pk), {f'q_{assigned.pk}': 'B'})
+        self.assertEqual(response.status_code, 302)
+        visit.refresh_from_db(); self.assertIsNotNone(visit.quiz_passed_at)
+        self.assertEqual(points_summary(entry)['earned_points'], 20)
+
+    def test_successive_players_receive_different_random_questions_from_the_pool(self):
+        assigned_ids = []
+        for number in range(6):
+            player = User.objects.create_user(f'random-player-{number}', pincode='600073')
+            self.client.force_login(player)
+            self.client.post(self.url('start', self.hunt.pk))
+            self.scan_shop(self.stops[0])
+            response = self.client.get(self.url('questions', self.hunt.pk))
+            self.assertEqual(len(response.context['form'].fields), 1)
+            visit = Visit.objects.get(participation__user=player, stop=self.stops[0])
+            assigned_ids.append(visit.assigned_question_id)
+        self.assertEqual(len(set(assigned_ids[:5])), 5)
+        self.assertIn(assigned_ids[5], assigned_ids[:5])
+
     def test_wrong_submission_deducts_five_once_and_unlocks_flick(self):
         entry = self.start_hunt(); self.scan_shop(self.stops[0])
-        partial = self.answers(self.stops[0]); partial.pop(next(iter(partial)))
+        self.client.get(self.url('questions', self.hunt.pk))
+        visit = Visit.objects.get(participation=entry, stop=self.stops[0])
+        partial = self.answers(self.stops[0]); partial.pop(f'q_{visit.assigned_question_id}')
         self.assertEqual(self.client.post(self.url('questions', self.hunt.pk), partial).status_code, 200)
         self.assertEqual(PointEvent.objects.count(), 1)
         response = self.client.post(self.url('questions', self.hunt.pk), self.answers(self.stops[0], 'A'))

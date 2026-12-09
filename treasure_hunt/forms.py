@@ -101,7 +101,7 @@ class AnswersForm(forms.Form):
         super().__init__(*args, **kwargs)
         for question in questions:
             self.fields[f'q_{question.pk}'] = forms.ChoiceField(
-                label=f'{question.position}. {question.text}',
+                label=question.text,
                 choices=[(letter, getattr(question, 'option_' + letter.lower())) for letter in 'ABCD'],
                 widget=forms.RadioSelect,
             )
